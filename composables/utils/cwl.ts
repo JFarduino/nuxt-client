@@ -15,6 +15,8 @@ export interface CwlSummary {
   graphSize: number
   /** softwareVersion (s:softwareVersion) when present */
   version: string | null
+  /** Identifiers of every Workflow of the document, in order (the server deploys the first one by default) */
+  workflowIds: string[]
 }
 
 const stripHash = (id: unknown): string | null => {
@@ -24,7 +26,7 @@ const stripHash = (id: unknown): string | null => {
 
 /** Parse a CWL document (YAML or JSON text) and summarise it. */
 export function summarizeCwl(text: string): CwlSummary {
-  const empty: CwlSummary = { id: null, cwlClass: null, cwlVersion: null, label: null, doc: null, graphSize: 0, version: null }
+  const empty: CwlSummary = { id: null, cwlClass: null, cwlVersion: null, label: null, doc: null, graphSize: 0, version: null, workflowIds: [] }
   let doc: any
   try {
     doc = yaml.load(text)
@@ -43,6 +45,11 @@ export function summarizeCwl(text: string): CwlSummary {
       null
   }
 
+  const workflowIds = (graph ?? [doc])
+    .filter((n: any) => n?.class === 'Workflow')
+    .map((n: any) => stripHash(n?.id))
+    .filter((id: string | null): id is string => !!id)
+
   const version =
     main?.['s:softwareVersion'] ?? doc?.['s:softwareVersion'] ?? main?.softwareVersion ?? doc?.softwareVersion ?? null
 
@@ -53,8 +60,49 @@ export function summarizeCwl(text: string): CwlSummary {
     label: typeof main?.label === 'string' ? main.label : null,
     doc: typeof main?.doc === 'string' ? main.doc : null,
     graphSize: graph ? graph.length : 0,
-    version: version ? String(version) : null
+    version: version ? String(version) : null,
+    workflowIds
   }
+}
+
+/**
+ * The server deploys the Workflow named by the `w` query parameter (OGC API - Processes -
+ * Part 2), and a replacement (`PUT /processes/{id}`) must contain the Workflow `{id}`.
+ * Returns the identifiers available when `wanted` is not one of the package's Workflows,
+ * null when it is (or when the package declares no Workflow identifier to compare with).
+ */
+export function missingWorkflow(summary: CwlSummary | null | undefined, wanted: string | null | undefined): string[] | null {
+  const id = (wanted ?? '').trim()
+  if (!id || !summary || summary.workflowIds.length === 0) return null
+  return summary.workflowIds.includes(id) ? null : [...summary.workflowIds]
+}
+
+/**
+ * Turn the link of a GitHub or GitLab page showing a file into the link of the raw file:
+ * the page link returns HTML, which the server cannot read as CWL.
+ */
+export function toRawPackageUrl(value: string): string {
+  const text = (value ?? '').trim()
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    return text
+  }
+  if (url.hostname === 'github.com' || url.hostname === 'www.github.com') {
+    // /{owner}/{repo}/blob/{ref}/{path} or /{owner}/{repo}/raw/{ref}/{path}
+    const m = url.pathname.match(/^\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+)$/)
+    if (m) return `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}`
+    return text
+  }
+  // GitLab (any host): /{group...}/{project}/-/blob/{ref}/{path}
+  if (url.pathname.includes('/-/blob/')) {
+    url.pathname = url.pathname.replace('/-/blob/', '/-/raw/')
+    url.search = ''
+    url.hash = ''
+    return url.toString()
+  }
+  return text
 }
 
 /** Basic sanity check used before sending a package to the server. */

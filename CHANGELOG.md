@@ -85,6 +85,18 @@
   `.output/server/chunks/nitro/nitro.mjs`.
 
 ### Fixed
+- Deploy dialog (report of 2026-11-27, every failure ended with *file not found*): the
+  identifier field is sent as the `w` query parameter, which picks a Workflow inside the
+  package (OGC API - Processes - Part 2); it does not rename the process. The field is now
+  labelled *Workflow to deploy*, follows the package when another file is picked, and the
+  dialog refuses a Workflow the package does not contain. *Replace* checks that the package
+  contains the Workflow of the process being replaced (replacing `pattern-1` with the
+  `helloworld_pipeline` package is refused before anything is sent). In URL mode the package is
+  read in the browser when CORS allows it, for the same checks and to send `w`, and GitHub or
+  GitLab file page links (`/blob/`) are replaced by the raw file link. A *file not found* answer
+  from the server comes with a hint: the ZOO-Project kernel puts this text in place of the real
+  error in user namespaces (see `docs/known-issues.md`; kernel fix proposed in
+  ZOO-Project/ZOO-Project#175).
 - Header tabs triggered a full page reload on every click (`href` instead of router links), so
   the header disappeared and the landing links were fetched again at each navigation. They are
   now in-app links, and a yellow progress bar (brand colour, both themes) shows route changes

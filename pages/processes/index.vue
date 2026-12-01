@@ -14,7 +14,7 @@ import { cleanDescription, processDescription, uniqueProcesses } from '~/composa
 import yaml from 'js-yaml'
 import { nextTick, watch } from 'vue'
 import { Dialog, useQuasar } from 'quasar'
-import { summarizeCwl, validateCwlText } from '~/composables/utils/cwl'
+import { missingWorkflow, summarizeCwl, toRawPackageUrl, validateCwlText } from '~/composables/utils/cwl'
 import { errorSummary } from '~/composables/utils/ogcError'
 
 
@@ -65,12 +65,62 @@ watch(fileContent, (text) => {
 }, { immediate: true })
 const cwlValidation = computed(() => (fileContent.value?.trim() ? validateCwlText(fileContent.value) : null))
 
-// Suggest the process identifier from the package itself.
+// Suggest the workflow identifier from the package itself, and follow the package while the
+// field still holds the suggestion (picking another file must not keep the previous id).
+const suggestedName = ref('')
 watch(cwlSummary, (summary) => {
-  if (!replaceTarget.value && summary?.id && !processName.value) {
+  if (replaceTarget.value || !summary?.id) return
+  if (!processName.value || processName.value === suggestedName.value) {
     processName.value = summary.id
+    suggestedName.value = summary.id
   }
 })
+
+// The server deploys the Workflow named by `w` (or replaces `/processes/{id}` with the Workflow
+// `{id}`): refuse before sending when the package does not contain it. The server answer is
+// otherwise an unhelpful "file not found" in user namespaces.
+const workflowMessage = (wanted: string, available: string[], replacing: boolean) =>
+  replacing
+    ? t('The package has no Workflow "{id}", so it cannot replace this process. Workflows in the package: {list}.', {
+        id: wanted,
+        list: available.join(', ')
+      })
+    : t('The package has no Workflow "{id}". Workflows in the package: {list}.', { id: wanted, list: available.join(', ') })
+
+const workflowError = computed(() => {
+  if (deployMode.value === 'url' || !cwlValidation.value?.ok) return ''
+  const wanted = (replaceTarget.value || processName.value).trim()
+  const available = missingWorkflow(cwlSummary.value, wanted)
+  return available ? workflowMessage(wanted, available, !!replaceTarget.value) : ''
+})
+
+// GitHub/GitLab "blob" pages return HTML: use the raw file instead.
+const normalizePackageUrl = () => {
+  const current = packageUrl.value.trim()
+  const raw = toRawPackageUrl(current)
+  if (raw && raw !== current) {
+    packageUrl.value = raw
+    Notify.create({ type: 'info', timeout: 6000, message: t('GitHub or GitLab page link replaced by the link to the raw file.') })
+  }
+  return packageUrl.value.trim()
+}
+
+// Read a package in the browser (null when CORS, the CSP or the network prevent it).
+const fetchPackageText = async (url: string): Promise<string | null> => {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 8000)
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: 'application/cwl+yaml, text/yaml, application/json, */*' },
+      signal: controller.signal
+    })
+    return res.ok ? await res.text() : null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 
 
@@ -358,6 +408,7 @@ const openReplaceDialog = (row: any) => {
 const closeDialog = () => {
   dialog.value = false
   processName.value = ''
+  suggestedName.value = ''
   fileContent.value = ''
   packageUrl.value = ''
   file.value = null
@@ -390,15 +441,14 @@ const onFileSelected = (selected: File | File[] | null) => {
 }
 
 const loadPackageFromUrl = async () => {
-  const url = packageUrl.value.trim()
+  const url = normalizePackageUrl()
   if (!url) return
-  try {
-    const res = await fetch(url, { headers: { Accept: 'application/cwl+yaml, text/yaml, application/json, */*' } })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    fileContent.value = await res.text()
+  const text = await fetchPackageText(url)
+  if (text !== null) {
+    fileContent.value = text
     deployMode.value = 'paste'
     Notify.create({ type: 'positive', message: t('Package loaded, review it before deploying.') })
-  } catch (err: any) {
+  } else {
     Notify.create({
       type: 'warning',
       timeout: 8000,
@@ -411,6 +461,10 @@ const submitForm = async () => {
   if (deploying.value) return
   const isUrlMode = deployMode.value === 'url'
 
+  const replacing = !!replaceTarget.value
+  // Workflow sent as `w` when deploying (the field, or the first Workflow of the package).
+  let workflowId = processName.value.trim()
+
   if (isUrlMode) {
     if (!packageUrl.value.trim()) {
       Notify.create({ type: 'negative', message: t('Please provide the URL of the application package.') })
@@ -422,11 +476,30 @@ const submitForm = async () => {
       Notify.create({ type: 'negative', message: check.error || t('Invalid application package') })
       return
     }
+    if (workflowError.value) {
+      Notify.create({ type: 'negative', timeout: 10000, message: workflowError.value })
+      return
+    }
   }
 
   deploying.value = true
   loadingBar.start()
-  const replacing = !!replaceTarget.value
+
+  if (isUrlMode) {
+    // Read the package in the browser when possible to check the Workflow and send `w`
+    // (packed `$graph` documents need it); otherwise the server is left to judge.
+    const text = await fetchPackageText(normalizePackageUrl())
+    const summary = text !== null && validateCwlText(text).ok ? summarizeCwl(text) : null
+    const wanted = replacing ? (replaceTarget.value as string) : workflowId
+    const available = missingWorkflow(summary, wanted)
+    if (available) {
+      Notify.create({ type: 'negative', timeout: 10000, message: workflowMessage(wanted, available, replacing) })
+      deploying.value = false
+      loadingBar.end()
+      return
+    }
+    if (!replacing && !workflowId && summary?.workflowIds.length) workflowId = summary.workflowIds[0]
+  }
   Notify.create({
     spinner: QSpinnerGears,
     message: replacing ? t('Replacing process...') : t('Deploying process...'),
@@ -434,7 +507,7 @@ const submitForm = async () => {
   })
 
   try {
-    const name = processName.value.trim()
+    const name = workflowId
     const path = replacing
       ? `/processes/${encodeURIComponent(replaceTarget.value as string)}`
       : `/processes${name ? `?w=${encodeURIComponent(name)}` : ''}`
@@ -471,7 +544,14 @@ const submitForm = async () => {
       if (newId) router.push(`/processes/${newId}`)
     } else {
       const detail = await readErrorDetail(response)
-      const hint = response.status === 409 ? ` ${t('A process with this identifier already exists: use Replace to update it.')}` : ''
+      let hint = ''
+      if (response.status === 409) {
+        hint = ` ${t('A process with this identifier already exists: use Replace to update it.')}`
+      } else if (detail === 'file not found') {
+        // The ZOO-Project kernel (seen with chart 0.12.0) replaces the deployment error with
+        // this text when the request goes to a user namespace.
+        hint = ` ${t('The server hid the real error (a known ZOO-Project issue in user namespaces). Check that the URL gives the raw CWL file and that the package contains the expected Workflow.')}`
+      }
       Notify.create({
         message: `${replacing ? t('Failed to replace process') : t('Failed to deploy process')}: ${detail}${hint}`,
         color: 'negative',
@@ -743,9 +823,11 @@ const onClearSearch = async () => {
           <q-form @submit.prevent="submitForm">
             <q-input
               v-model="processName"
-              :label="replaceTarget ? t('Process identifier') : t('Process Name')"
-              :hint="replaceTarget ? '' : t('Optional: defaults to the identifier declared in the package')"
+              :label="replaceTarget ? t('Process identifier') : t('Workflow to deploy')"
+              :hint="replaceTarget ? '' : t('Optional: identifier of a Workflow of the package (sent as w); the process takes this identifier. Default: the first Workflow.')"
               :readonly="!!replaceTarget"
+              :error="!!workflowError"
+              :error-message="workflowError"
               dense
               filled
               class="q-mb-md"
@@ -775,7 +857,7 @@ const onClearSearch = async () => {
                 />
               </q-tab-panel>
               <q-tab-panel name="url" class="q-pa-none">
-                <q-input v-model="packageUrl" :label="t('URL of the CWL application package')" filled dense type="url">
+                <q-input v-model="packageUrl" :label="t('URL of the CWL application package')" filled dense type="url" @blur="normalizePackageUrl">
                   <template #append>
                     <q-btn flat dense icon="download" :label="t('Preview')" @click="loadPackageFromUrl">
                       <q-tooltip>{{ t('Fetch the package in the browser to review it before deploying') }}</q-tooltip>
@@ -816,7 +898,7 @@ const onClearSearch = async () => {
                 :label="replaceTarget ? t('Replace') : t('Deploy')"
                 color="primary"
                 :loading="deploying"
-                :disable="deployMode !== 'url' && !!cwlValidation && !cwlValidation.ok"
+                :disable="deployMode !== 'url' && ((!!cwlValidation && !cwlValidation.ok) || !!workflowError)"
               />
             </div>
           </q-form>

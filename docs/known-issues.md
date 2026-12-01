@@ -238,3 +238,41 @@ curl -s -H 'Accept: application/json' 'http://localhost:8080/<user>/ogc-api/proc
   | jq -r '.processes[].id' | sort | uniq -d
 # helloworld_pipeline
 ```
+
+## Added on 2026-11-29
+
+### Every deployment error reads `file not found` in a user namespace (medium)
+
+`POST /<user>/ogc-api/processes` and `PUT /<user>/ogc-api/processes/{id}` answer
+`400 WorkflowNotFound` with the detail `file not found` whatever went wrong (a page instead of
+a CWL file, a `w` that names no Workflow of the package, a replacement package without the
+Workflow `{id}`, a package the CWL parser refuses). The same requests on `/ogc-api/` (global
+namespace) give the real message. `DeployProcess` sets the right message; the kernel then runs
+the `securityOut` filter, and `fetchService()` looks for it in the user's folder first
+(`search_path=true`): `readServiceFile()` fails there and writes `file not found` into
+`lenv.message`, the lookup in `/usr/lib/cgi-bin` succeeds, and the exception is printed with
+the overwritten message. Seen with chart 0.12.0 (image built from `main` at 9835b2a); a kernel
+patch that restores the message when the fallback lookup succeeds was tested on the local
+stack (a page instead of a CWL file, a refused package and a replacement without the Workflow then give their own message). The UI now checks the Workflow
+identifier before sending and adds a hint to a `file not found` answer. Kernel fix proposed
+upstream: [ZOO-Project/ZOO-Project#175](https://github.com/ZOO-Project/ZOO-Project/pull/175).
+
+```bash
+curl -s -X POST 'http://localhost:8080/<user>/ogc-api/processes?w=pattern-11' \
+  -H 'Content-Type: application/ogcapppkg+json' -H 'Accept: application/json' \
+  -d '{"executionUnit":{"href":"https://raw.githubusercontent.com/eoap/application-package-patterns/refs/heads/main/cwl-workflow/pattern-1.cwl","type":"application/cwl+yaml"}}'
+# {"title":"WorkflowNotFound",...,"detail":"file not found"}
+# same request on /ogc-api/processes: "Value is a array, but valid type for this field is an object." (x5)
+```
+
+### The `main` version of `pattern-1` cannot be deployed (minor)
+
+`cwl-workflow/pattern-1.cwl` on the `main` branch of `eoap/application-package-patterns`
+(CWL v1.2, `s:softwareVersion` 2.0.0) is refused by every deployment route, with or without
+`w=pattern-1`: `cwl_loader` 0.28.0 / `cwl_utils` 0.47 raise `Value is a array, but valid type
+for this field is an object.` five times while parsing the `$graph` (removing the schema.org
+metadata, the `SchemaDefRequirement`s, the input defaults or the map forms does not change it;
+cause not identified). The release asset
+`https://github.com/eoap/application-package-patterns/releases/download/0.3.0/pattern-1.0.3.0.cwl`
+(CWL v1.0, upgraded on load) deploys, without `w` too (`201` on 2026-11-29).
+
