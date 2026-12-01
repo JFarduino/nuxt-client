@@ -14,7 +14,7 @@ import { cleanDescription, processDescription, uniqueProcesses } from '~/composa
 import yaml from 'js-yaml'
 import { nextTick, watch } from 'vue'
 import { Dialog, useQuasar } from 'quasar'
-import { missingWorkflow, summarizeCwl, toRawPackageUrl, validateCwlText } from '~/composables/utils/cwl'
+import { missingWorkflow, summarizeCwl, toRawPackageUrl, validateCwlText, workflowlessClass } from '~/composables/utils/cwl'
 import { errorSummary } from '~/composables/utils/ogcError'
 
 
@@ -87,8 +87,14 @@ const workflowMessage = (wanted: string, available: string[], replacing: boolean
       })
     : t('The package has no Workflow "{id}". Workflows in the package: {list}.', { id: wanted, list: available.join(', ') })
 
+// A tool on its own is refused by the server ("'CommandLineTool' object is not iterable").
+const noWorkflowMessage = (cwlClass: string) =>
+  t('The package has no Workflow, only a {cwlClass}. The server deploys a CWL Workflow (OGC application package) and gives the process the identifier of that Workflow: wrap the tool in a Workflow.', { cwlClass })
+
 const workflowError = computed(() => {
   if (deployMode.value === 'url' || !cwlValidation.value?.ok) return ''
+  const toolClass = workflowlessClass(cwlSummary.value)
+  if (toolClass) return noWorkflowMessage(toolClass)
   const wanted = (replaceTarget.value || processName.value).trim()
   const available = missingWorkflow(cwlSummary.value, wanted)
   return available ? workflowMessage(wanted, available, !!replaceTarget.value) : ''
@@ -491,9 +497,14 @@ const submitForm = async () => {
     const text = await fetchPackageText(normalizePackageUrl())
     const summary = text !== null && validateCwlText(text).ok ? summarizeCwl(text) : null
     const wanted = replacing ? (replaceTarget.value as string) : workflowId
+    const toolClass = workflowlessClass(summary)
     const available = missingWorkflow(summary, wanted)
-    if (available) {
-      Notify.create({ type: 'negative', timeout: 10000, message: workflowMessage(wanted, available, replacing) })
+    if (toolClass || available) {
+      Notify.create({
+        type: 'negative',
+        timeout: 10000,
+        message: toolClass ? noWorkflowMessage(toolClass) : workflowMessage(wanted, available as string[], replacing)
+      })
       deploying.value = false
       loadingBar.end()
       return

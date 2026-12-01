@@ -89,7 +89,9 @@
   identifier field is sent as the `w` query parameter, which picks a Workflow inside the
   package (OGC API - Processes - Part 2); it does not rename the process. The field is now
   labelled *Workflow to deploy*, follows the package when another file is picked, and the
-  dialog refuses a Workflow the package does not contain. *Replace* checks that the package
+  dialog refuses a Workflow the package does not contain, and a package without any Workflow (a
+  `CommandLineTool` on its own, which the server refuses with `'CommandLineTool' object is not
+  iterable`; report of 2026-12-01). *Replace* checks that the package
   contains the Workflow of the process being replaced (replacing `pattern-1` with the
   `helloworld_pipeline` package is refused before anything is sent). In URL mode the package is
   read in the browser when CORS allows it, for the same checks and to send `w`, and GitHub or

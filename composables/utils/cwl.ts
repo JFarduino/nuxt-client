@@ -17,6 +17,8 @@ export interface CwlSummary {
   version: string | null
   /** Identifiers of every Workflow of the document, in order (the server deploys the first one by default) */
   workflowIds: string[]
+  /** Whether the document (or its $graph) holds a Workflow, with or without an identifier */
+  hasWorkflow: boolean
 }
 
 const stripHash = (id: unknown): string | null => {
@@ -26,7 +28,7 @@ const stripHash = (id: unknown): string | null => {
 
 /** Parse a CWL document (YAML or JSON text) and summarise it. */
 export function summarizeCwl(text: string): CwlSummary {
-  const empty: CwlSummary = { id: null, cwlClass: null, cwlVersion: null, label: null, doc: null, graphSize: 0, version: null, workflowIds: [] }
+  const empty: CwlSummary = { id: null, cwlClass: null, cwlVersion: null, label: null, doc: null, graphSize: 0, version: null, workflowIds: [], hasWorkflow: false }
   let doc: any
   try {
     doc = yaml.load(text)
@@ -45,8 +47,8 @@ export function summarizeCwl(text: string): CwlSummary {
       null
   }
 
-  const workflowIds = (graph ?? [doc])
-    .filter((n: any) => n?.class === 'Workflow')
+  const workflows = (graph ?? [doc]).filter((n: any) => n?.class === 'Workflow')
+  const workflowIds = workflows
     .map((n: any) => stripHash(n?.id))
     .filter((id: string | null): id is string => !!id)
 
@@ -61,7 +63,8 @@ export function summarizeCwl(text: string): CwlSummary {
     doc: typeof main?.doc === 'string' ? main.doc : null,
     graphSize: graph ? graph.length : 0,
     version: version ? String(version) : null,
-    workflowIds
+    workflowIds,
+    hasWorkflow: workflows.length > 0
   }
 }
 
@@ -75,6 +78,17 @@ export function missingWorkflow(summary: CwlSummary | null | undefined, wanted: 
   const id = (wanted ?? '').trim()
   if (!id || !summary || summary.workflowIds.length === 0) return null
   return summary.workflowIds.includes(id) ? null : [...summary.workflowIds]
+}
+
+/**
+ * The server only deploys an application package with a CWL Workflow: a CommandLineTool on its
+ * own is refused (`'CommandLineTool' object is not iterable`, hidden as "file not found" in user
+ * namespaces). Returns the class of the main document when the package has no Workflow at all,
+ * null otherwise (including when the text is not CWL).
+ */
+export function workflowlessClass(summary: CwlSummary | null | undefined): string | null {
+  if (!summary || !summary.cwlClass || summary.hasWorkflow) return null
+  return summary.cwlClass
 }
 
 /**

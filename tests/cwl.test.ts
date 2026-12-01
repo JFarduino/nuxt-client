@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { missingWorkflow, summarizeCwl, toRawPackageUrl, validateCwlText } from '../composables/utils/cwl'
+import { missingWorkflow, summarizeCwl, toRawPackageUrl, validateCwlText, workflowlessClass } from '../composables/utils/cwl'
 
 const single = `
 cwlVersion: v1.2
@@ -96,6 +96,22 @@ $graph:
     expect(missingWorkflow(s, '')).toBeNull()
     expect(missingWorkflow(summarizeCwl(single), 'anything')).toBeNull()
     expect(missingWorkflow(null, 'x')).toBeNull()
+  })
+  it('reports a package without any Workflow', () => {
+    // A CommandLineTool on its own, without id (report of 2026-12-01): the server answers
+    // "'CommandLineTool' object is not iterable"
+    const tool = 'cwlVersion: v1.2\nclass: CommandLineTool\nbaseCommand: [python, run.py]\ninputs: {}\noutputs: {}'
+    expect(workflowlessClass(summarizeCwl(tool))).toBe('CommandLineTool')
+    expect(workflowlessClass(summarizeCwl(single))).toBe('CommandLineTool')
+    const toolsOnly = 'cwlVersion: v1.2\n$graph:\n  - class: CommandLineTool\n    id: a\n    inputs: {}\n    outputs: {}\n  - class: ExpressionTool\n    id: b\n    inputs: {}\n    outputs: {}\n    expression: "${return {};}"'
+    expect(workflowlessClass(summarizeCwl(toolsOnly))).toBe('CommandLineTool')
+    expect(workflowlessClass(summarizeCwl(twoWorkflows))).toBeNull()
+    expect(workflowlessClass(summarizeCwl(graph))).toBeNull()
+    // A Workflow without id is still a Workflow
+    expect(workflowlessClass(summarizeCwl('cwlVersion: v1.2\nclass: Workflow\ninputs: {}\noutputs: {}\nsteps: {}'))).toBeNull()
+    expect(workflowlessClass(summarizeCwl('not: cwl'))).toBeNull()
+    expect(workflowlessClass(summarizeCwl('<html></html>'))).toBeNull()
+    expect(workflowlessClass(null)).toBeNull()
   })
 })
 
