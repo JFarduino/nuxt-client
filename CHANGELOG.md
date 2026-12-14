@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- Sorting and search of the jobs and processes lists by the UI server, while the kernel cannot
+  do it (ZOO-Project/ZOO-Project#177): `/api/catalog/jobs` and `/api/catalog/processes` with
+  `sortby` and `q` (OGC API - Records - Part 1), queryables as filters, `limit`/`skip`, and the
+  `/sortables` and `/queryables` JSON Schema documents (OGC API - Common - Part 3). New
+  `server/utils/catalog.ts` and `catalogUpstream.ts` (unit tested), `docs/catalog-api.md`.
 - Jobs list: server-side pagination, filters by status and process (also reachable from the
   processes page), search, auto-refresh, status chips, durations, bulk delete, query string
   state (`/jobs?processID=...&status=...`).

@@ -9,7 +9,7 @@ or the pod.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `NUXT_ZOO_BASEURL` | — | Root URL of the ZOO-Project server **as seen by the browser**. The UI calls `<NUXT_ZOO_BASEURL>/ogc-api/...`. |
-| `NUXT_ZOO_INTERNAL_BASEURL` | `NUXT_ZOO_BASEURL` | Address of the ZOO-Project **as seen by the UI server** (used by `/api/openapi` to fetch the document), e.g. `http://zoo-project-dru-service` inside the cluster. Without it, the public URL is tried first, then the origin of `SUBSCRIBERURL`. |
+| `NUXT_ZOO_INTERNAL_BASEURL` | `NUXT_ZOO_BASEURL` | Address of the ZOO-Project **as seen by the UI server** (used by `/api/openapi` to fetch the document and by `/api/catalog` to read the job and process lists), e.g. `http://zoo-project-dru-service` inside the cluster. Without it, the public URL is tried first, then the origin of `SUBSCRIBERURL`. |
 | `NUXT_WS_URL` | derived from the page URL | WebSocket endpoint of `websocketd` (e.g. `ws://localhost:8888`, `wss://ws.example.org`). Used by asynchronous executions for live progress. |
 | `SUBSCRIBERURL` | — | URL of the server's `publish.py` used as `subscriber` in execute requests (e.g. `http://zoo-project-dru-service/cgi-bin/publish.py` inside the cluster). |
 | `ZOO_OGCAPI_REQUIRES_BEARER_TOKEN` | `true` | `false` when anonymous calls are accepted: pages load without login. `true` when the API is protected: pages wait for the token (up to 4 s) and show a *sign in* notice. |

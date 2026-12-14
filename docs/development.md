@@ -59,6 +59,11 @@ server/api/
   auth/[...].ts        @sidebase/nuxt-auth handler (OIDC provider, token refresh)
   token.get.ts         exposes the OIDC tokens of the session to the browser
   openapi.get.ts       bundles the server's OpenAPI document (external $ref) for Swagger UI
+  catalog/             jobs and processes lists sorted, searched and paged (docs/catalog-api.md)
+server/utils/
+  catalog.ts           reads a list page by page; sortby, q, queryables, schema documents
+                       (pure, also used by the browser; unit tested)
+  catalogUpstream.ts   allowed server and addresses, short cache, errors (unit tested)
 stores/auth.ts         Pinia store: isAuthenticated, user, token
 plugins/auth.js        hydrates the store from the session and /api/token
 i18n/locales/          en.json, fr.json (flat keys = English source strings)
@@ -83,6 +88,10 @@ tests/                 vitest unit tests
    `server/api/openapi.get.ts`) fetches it from the kernel (`NUXT_ZOO_INTERNAL_BASEURL`, then
    the public URL, then the origin of `SUBSCRIBERURL`) and bundles its external `$ref` with
    json-schema-ref-parser.
+6. The kernel cannot sort or search its lists yet. `/api/catalog/jobs` and
+   `/api/catalog/processes` read the whole list from the kernel in the same way, then apply
+   `sortby`, `q`, the queryables and `limit`/`skip`. They also serve the `/sortables` and
+   `/queryables` documents (see [catalog-api.md](catalog-api.md)).
 
 ## Authentication flow
 
