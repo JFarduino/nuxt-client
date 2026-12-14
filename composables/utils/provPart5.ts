@@ -5,7 +5,8 @@
  * - `GET /jobs/{jobId}/prov` returns the main W3C PROV document of a successful job, PROV-JSON by
  *   default, five other serialisations by content negotiation (404 for other jobs);
  * - ZOO-Project-DRU also serves at `GET /jobs/{jobId}/prov/{provDocument}` the documents that the
- *   main one references through `prov:has_provenance`, one per sub-workflow run.
+ *   main one references through `prov:has_provenance`, one per sub-workflow run. The references
+ *   are IRIs of the research object: the name to ask for is in `provDocumentNames`.
  *
  * The documents are the CWLProv graph written by the workflow engine (cwltool, run by
  * Calrissian), completed by the server with the job, the process and its own agents (see the OGC
@@ -13,16 +14,22 @@
  * of the workflow the same view as the files of the job (provenance.ts): inputs, steps, results
  * and the links between them, here observed (what each step used and generated).
  *
+ * Part 5 only requires the job with its inputs and outputs. A document without a workflow is shown
+ * as one step, and when a server records nothing for the steps (Weaver, Annex E.6.3), their links
+ * come from the application package or from their times, like for the files of a job.
+ *
  * The engine records the inputs of the job with their value, secrets included (the credentials of
  * the stage-out step): their value is dropped here and masked in the exported documents.
  */
 import {
   basename,
+  cwlWiring,
   inputKey,
   isPlatformStep,
   processAuthors,
   resultFiles,
   stepKey,
+  temporalPredecessors,
   type JobProvenance,
   type ProvAgent,
   type ProvEdge,
@@ -53,21 +60,25 @@ export interface ProvStore {
   seen: Set<string>
 }
 
-/** Serialisations of Part 5, chosen by content negotiation. */
+/**
+ * Serialisations of Part 5, chosen by content negotiation. `accept` lists the media types to ask
+ * for, one per request: the next one is for a server that answers 406 to the previous one.
+ */
 export const PROV_FORMATS = [
-  { id: 'json', label: 'PROV-JSON', accept: 'application/json', extension: 'prov.json', type: 'application/json' },
-  { id: 'jsonld', label: 'PROV-JSONLD', accept: 'application/ld+json', extension: 'prov.jsonld', type: 'application/ld+json' },
+  { id: 'json', label: 'PROV-JSON', accept: ['application/json', 'application/provenance+json'], extension: 'prov.json', type: 'application/json' },
+  { id: 'jsonld', label: 'PROV-JSONLD', accept: ['application/ld+json'], extension: 'prov.jsonld', type: 'application/ld+json' },
   {
     id: 'xml',
     label: 'PROV-XML',
-    accept: 'application/provenance+xml, application/xml;q=0.9, text/xml;q=0.8',
+    // The last one is the spelling of the draft (Annex E.6.3 of the OSPD 2026 report).
+    accept: ['application/provenance+xml', 'application/xml', 'application/provenace+xml'],
     extension: 'prov.xml',
     type: 'application/xml'
   },
-  { id: 'provn', label: 'PROV-N', accept: 'text/provenance-notation', extension: 'provn', type: 'text/plain' },
-  { id: 'ttl', label: 'Turtle', accept: 'text/turtle', extension: 'ttl', type: 'text/turtle' },
-  { id: 'nt', label: 'N-Triples', accept: 'application/n-triples', extension: 'nt', type: 'application/n-triples' }
-] as const
+  { id: 'provn', label: 'PROV-N', accept: ['text/provenance-notation'], extension: 'provn', type: 'text/plain' },
+  { id: 'ttl', label: 'Turtle', accept: ['text/turtle'], extension: 'ttl', type: 'text/turtle' },
+  { id: 'nt', label: 'N-Triples', accept: ['application/n-triples'], extension: 'nt', type: 'application/n-triples' }
+]
 
 export type ProvFormat = (typeof PROV_FORMATS)[number]
 
@@ -227,14 +238,16 @@ const lastSegment = (value?: string): string => {
   return decode(segment.includes(':') && !path.includes('/') ? segment.slice(segment.indexOf(':') + 1) : segment)
 }
 
+const NAIVE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/
 /**
- * Times of the engine carry no offset (cwltool runs with `timestamps=False`): the pods run in UTC.
- * Those of the server have one.
+ * Times of the engine carry no offset (cwltool runs with `timestamps=False`), those of the server
+ * have one. `offset` is the one of the clock of the engine (see `engineOffset`), in milliseconds.
  */
-export function provTime(value?: string): string | undefined {
+export function provTime(value?: string, offset = 0): string | undefined {
   const raw = value?.trim()
   if (!raw || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(raw)) return undefined
-  return /(Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : `${raw}Z`
+  if (!NAIVE_TIME.test(raw)) return raw
+  return offset ? new Date(Date.parse(`${raw}Z`) - offset).toISOString() : `${raw}Z`
 }
 const ms = (iso?: string) => (iso ? Date.parse(iso) : NaN)
 
@@ -249,11 +262,16 @@ export function activityName(store: ProvStore, id: string): string {
   return lastSegment(plan) || lastSegment(label?.replace(/^Run of /, '')) || id
 }
 
-/** The run of the workflow at the top of the main document: started by an agent, not by a run. */
+/**
+ * The run at the top of the main document: the workflow started by an agent, not by a run. Without
+ * any workflow, the activity that used the inputs and generated the outputs.
+ */
 export function rootRun(store: ProvStore): string | undefined {
   const startedByRun = new Set(store.started.filter((item) => item.starter && store.activities.has(item.starter)).map((item) => item.activity))
   const runs = [...store.activities.keys()].filter((id) => types(store.activities.get(id)).includes('wfprov:WorkflowRun'))
-  return runs.find((id) => !startedByRun.has(id)) ?? runs[0]
+  if (runs.length) return runs.find((id) => !startedByRun.has(id)) ?? runs[0]
+  const busy = new Set([...store.generated, ...store.used].map((item) => item.activity))
+  return [...store.activities.keys()].find((id) => busy.has(id) && !startedByRun.has(id))
 }
 
 /** The activity of the job that the server adds (its identifier is the job identifier). */
@@ -265,6 +283,40 @@ export function jobActivity(store: ProvStore, jobId: string): string | undefined
       id.endsWith(`:${jobId}`) ||
       (store.activities.get(id)?.['prov:location'] ?? []).some((location) => location.replace(/\/+$/, '').endsWith(`/jobs/${jobId}`))
   )
+}
+
+const MINUTE = 60_000
+/**
+ * Offset of the clock of the engine, in milliseconds. ZOO-Project-DRU runs it in UTC, other servers
+ * in their local time (UTC-04:00 for the Weaver document of the OSPD 2026 report). The workflow
+ * runs within the job, whose times are known: when it does not once read as UTC, the offset is the
+ * one that makes it start the soonest after the job, in whole hours if possible.
+ */
+export function engineOffset(store: ProvStore, job: any): number {
+  const root = rootRun(store)
+  if (!root) return 0
+  const startTimes = [attribute(store.activities.get(root), 'prov:startTime'), ...store.started.filter((item) => item.activity === root).map((item) => item.time)]
+  const start = startTimes.find((value) => value && NAIVE_TIME.test(value.trim()))
+  if (!start) return 0
+  const jobRun = store.activities.get(jobActivity(store, String(job?.jobID ?? job?.id ?? '')) ?? '')
+  const jobTime = (name: string, fallback: unknown) => {
+    const value = attribute(jobRun, name)
+    return ms(value && !NAIVE_TIME.test(value.trim()) ? value : provTime(fallback ? String(fallback) : undefined))
+  }
+  const jobStart = jobTime('prov:startTime', job?.started ?? job?.created)
+  if (!Number.isFinite(jobStart)) return 0
+  const jobEnd = jobTime('prov:endTime', job?.finished)
+  const tolerance = 2 * MINUTE
+  const within = (offset: number) => {
+    const time = ms(provTime(start)) - offset
+    return time >= jobStart - tolerance && !(time > jobEnd + tolerance)
+  }
+  if (within(0)) return 0
+  for (const unit of [60 * MINUTE, 15 * MINUTE]) {
+    const offset = Math.floor((ms(provTime(start)) - jobStart + tolerance) / unit) * unit
+    if (Math.abs(offset) <= 14 * 60 * MINUTE && within(offset)) return offset
+  }
+  return 0
 }
 
 /** Runs started by a run: the steps of a workflow. */
@@ -298,6 +350,24 @@ export function nestedDocuments(store: ProvStore, activity?: string): Array<{ na
     found.set(name, entry)
   }
   return [...found.values()]
+}
+
+/**
+ * The names a nested document can have in `/jobs/{jobId}/prov/{provDocument}`, the most likely
+ * first. ZOO-Project-DRU takes the "document basename without the .cwlprov format suffix" (its
+ * OpenAPI document); the others are for servers that keep the name of the file.
+ */
+export function provDocumentNames(name: string): string[] {
+  return [...new Set([name.replace(/\.cwlprov$/i, ''), name, `${name}.json`])]
+}
+
+/** True when a link found in a document goes to the same server as the API. */
+export function sameOrigin(href: string, apiRoot: string): boolean {
+  try {
+    return new URL(href).origin === new URL(apiRoot).origin
+  } catch {
+    return false
+  }
 }
 
 const SECRET_NAME = /(secret|passw(or)?d|pwd|token|credential|private[_-]?key|access[_-]?key|api[_-]?key|session[_-]?key)/i
@@ -386,6 +456,8 @@ export interface Part5Context {
   usage?: ProvStep[]
   /** Logs of the steps (the "Tool log" links of the job) */
   logs?: Array<{ step: string; href: string }>
+  /** Application package, for the links between the steps when the server records none */
+  cwl?: unknown
 }
 
 /** Agents of the job: the user, the process and its authors, the server and the workflow engine. */
@@ -430,13 +502,25 @@ function levelSteps(store: ProvStore, run: string): Map<string, string[]> {
   return groups
 }
 
+/** True when the document tells what at least one step of a run used or generated. */
+export function recordsSteps(store: ProvStore, run: string): boolean {
+  const children = new Set(childRuns(store, run))
+  return !children.size || [...store.used, ...store.generated].some((item) => children.has(item.activity))
+}
+
 /**
  * One level of the workflow (the run of the main workflow, or of a sub-workflow) as a
  * provenance graph: the inputs it used, its steps, what it generated.
  */
 export function part5Level(store: ProvStore, run: string, context: Part5Context, options: { root?: boolean } = {}): JobProvenance {
   const job = context.job
+  const processId = String(job?.processID ?? context.process?.id ?? '')
+  const offset = engineOffset(store, job)
   const groups = levelSteps(store, run)
+  // Not a workflow: the process is the only step.
+  if (!groups.size && [...store.used, ...store.generated].some((item) => item.activity === run)) {
+    groups.set((options.root && processId) || activityName(store, run), [run])
+  }
   const usage = new Map((context.usage ?? []).map((step) => [step.id, step]))
   const logs = new Map((context.logs ?? []).map((log) => [log.step, log.href]))
 
@@ -456,8 +540,8 @@ export function part5Level(store: ProvStore, run: string, context: Part5Context,
       const node = store.activities.get(id)
       const startTimes = [attribute(node, 'prov:startTime'), ...store.started.filter((item) => item.activity === id).map((item) => item.time)]
       const endTimes = [attribute(node, 'prov:endTime'), ...store.ended.filter((item) => item.activity === id).map((item) => item.time)]
-      starts.push(...startTimes.map((value) => ms(provTime(value))).filter(Number.isFinite))
-      ends.push(...endTimes.map((value) => ms(provTime(value))).filter(Number.isFinite))
+      starts.push(...startTimes.map((value) => ms(provTime(value, offset))).filter(Number.isFinite))
+      ends.push(...endTimes.map((value) => ms(provTime(value, offset))).filter(Number.isFinite))
       const iterations = new Set(store.started.filter((item) => item.activity === id && item.starter && store.activities.has(item.starter)).map((item) => item.time))
       runs += Math.max(1, iterations.size)
       for (const association of store.associated) {
@@ -466,7 +550,8 @@ export function part5Level(store: ProvStore, run: string, context: Part5Context,
         if (image) images.add(image)
       }
     }
-    const nested = ids.find((id) => childRuns(store, id).length || store.activities.get(id)?.['prov:has_provenance']?.length)
+    // Opens when its own document was read.
+    const nested = ids.find((id) => id !== run && childRuns(store, id).length)
     const step: ProvStep = {
       id: name,
       start: starts.length ? new Date(Math.min(...starts)).toISOString() : undefined,
@@ -627,6 +712,36 @@ export function part5Level(store: ProvStore, run: string, context: Part5Context,
     if (!found.length) for (const input of inputs) if (intersects(inputAtoms.get(input.id) as Set<string>, content)) link(inputKey(input.id), result.key)
   }
 
+  // A server can record the data of the whole run only: the links between the steps are then those
+  // of the package, or else the order in which the steps ran.
+  let wiring: JobProvenance['wiring'] = 'observed'
+  if (!recordsSteps(store, run)) {
+    const declared = context.cwl ? cwlWiring(context.cwl, processId) : null
+    const nodes = new Set([...inputs.map((input) => inputKey(input.id)), ...steps.map((step) => stepKey(step.id))])
+    const usable = declared?.steps.some((step) => nodes.has(stepKey(step.id))) ? declared : null
+    wiring = usable ? 'package' : 'times'
+    if (usable) {
+      for (const step of usable.steps) {
+        if (nodes.has(stepKey(step.id))) step.sources.filter((source) => nodes.has(source)).forEach((source) => link(source, stepKey(step.id)))
+      }
+    } else {
+      const before = temporalPredecessors(steps)
+      steps.forEach((step, index) => {
+        const previous = before.get(step.id)?.length ? (before.get(step.id) as string[]) : index && !step.finish ? [steps[index - 1].id] : []
+        if (previous.length) previous.forEach((id) => link(stepKey(id), stepKey(step.id)))
+        else inputs.forEach((input) => link(inputKey(input.id), stepKey(step.id)))
+      })
+    }
+    const feeding = new Set(edges.map((edge) => edge.from))
+    const last = steps.map((step) => step.id).filter((id) => !feeding.has(stepKey(id)))
+    for (const result of results) {
+      const named = usable?.outputs.find((output) => output.id === result.outputId)?.steps.filter((id) => nodes.has(stepKey(id))) ?? []
+      const found = named.length ? named : last
+      producers.set(result.key, found)
+      found.forEach((id) => link(stepKey(id), result.key))
+    }
+  }
+
   // Top level: the files of the results document, produced by the steps of the outputs.
   if (options.root) {
     const known = new Set(results.map((result) => result.href).filter(Boolean))
@@ -650,12 +765,12 @@ export function part5Level(store: ProvStore, run: string, context: Part5Context,
   const jobNode = jobRun ? store.activities.get(jobRun) : undefined
   return {
     jobId,
-    processId: String(job?.processID ?? context.process?.id ?? ''),
+    processId,
     processVersion: context.process?.version ? String(context.process.version) : undefined,
     status: job?.status ? String(job.status) : undefined,
     created: job?.created,
-    started: provTime(attribute(jobNode, 'prov:startTime')) ?? job?.started,
-    finished: provTime(attribute(jobNode, 'prov:endTime')) ?? job?.finished,
+    started: provTime(attribute(jobNode, 'prov:startTime'), offset) ?? job?.started,
+    finished: provTime(attribute(jobNode, 'prov:endTime'), offset) ?? job?.finished,
     namespace: attribute(jobNode, 'zoo:namespace'),
     source: 'part5',
     agents: part5Agents(store, context),
@@ -664,7 +779,7 @@ export function part5Level(store: ProvStore, run: string, context: Part5Context,
     results,
     edges,
     totals: {},
-    wiring: 'observed'
+    wiring
   }
 }
 

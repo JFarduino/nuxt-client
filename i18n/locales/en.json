@@ -516,7 +516,7 @@
   "Run by": "Run by",
   "Show the details of this element below the graph: its times, the files it used or produced, its log.": "Show the details of this element below the graph: its times, the files it used or produced, its log.",
   "Workflow steps": "Workflow steps",
-  "Served by the server (OGC API - Processes - Part 5): {n} PROV documents.": "Served by the server (OGC API - Processes - Part 5): {n} PROV documents.",
+  "Served by the server (OGC API - Processes - Part 5). PROV documents: {n}.": "Served by the server (OGC API - Processes - Part 5). PROV documents: {n}.",
   "{n} could not be read.": "{n} could not be read.",
   "Export": "Export",
   "Download the provenance the server serves for this job, in one of the W3C PROV formats. The secrets are masked.": "Download the provenance the server serves for this job, in one of the W3C PROV formats. The secrets are masked.",

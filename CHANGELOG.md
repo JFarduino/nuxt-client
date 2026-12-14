@@ -88,6 +88,12 @@
   failed jobs, the card is built from these files as before. Follows the worked example of
   Annex E.2.3 of the OGC OSPD 2026 report. New `composables/utils/provPart5.ts`, tested on the
   documents of a real `cwltool --provenance` run (`tests/data/part5`).
+  The card also reads documents with less detail than those of ZOO-Project-DRU: a process that is
+  not a workflow is shown as one step, and when a server records no data for the steps, their
+  links come from the application package or from their times, and the card says so. The times the
+  engine writes without an offset are read as UTC, or with the offset deduced from the times of
+  the job. Links of a document that go to another server are not followed, since the token of the
+  user goes with the request.
 
 ### Security
 - Dependencies: `npm audit` went from 80 findings (11 critical, 36 high) to 8 moderate ones that

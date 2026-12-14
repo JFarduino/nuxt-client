@@ -1,6 +1,6 @@
 <template>
   <q-card
-    v-if="state !== 'absent'"
+    v-if="state !== 'checking' && state !== 'absent'"
     ref="cardRef"
     flat
     bordered
@@ -12,7 +12,7 @@
       <div class="col" style="min-width: 220px">
         <div class="text-subtitle1 text-weight-bold">{{ t('Provenance') }}</div>
         <div v-if="mode === 'part5'" class="text-caption text-grey-7">
-          {{ t('Served by the server (OGC API - Processes - Part 5): {n} PROV documents.', { n: documents.read }) }}
+          {{ t('Served by the server (OGC API - Processes - Part 5). PROV documents: {n}.', { n: documents.read }) }}
           <span v-if="documents.missing" class="text-negative">{{ t('{n} could not be read.', { n: documents.missing }) }}</span>
         </div>
         <div v-else-if="prov?.reportHref" class="text-caption text-grey-7">
@@ -276,9 +276,12 @@ import {
   maskSecrets,
   nestedDocuments,
   part5Level,
+  provDocumentNames,
   provStore,
+  recordsSteps,
   rootRun,
   runTrail,
+  sameOrigin,
   secretValues,
   type Part5Context,
   type ProvFormat,
@@ -307,7 +310,8 @@ const MAX_FILES = 6
 /** Most documents read for one job: the main one and those of its sub-workflows. */
 const MAX_DOCUMENTS = 40
 
-const state = ref<'loading' | 'ready' | 'error' | 'absent'>('loading')
+// Nothing is shown while `checking`: most jobs that are not CWL ones have no provenance.
+const state = ref<'checking' | 'loading' | 'ready' | 'error' | 'absent'>('checking')
 const error = ref('')
 const mode = ref<'files' | 'part5' | null>(null)
 const built = shallowRef<JobProvenance | null>(null)
@@ -367,6 +371,29 @@ let reportRead: Promise<any> | null = null
 const jobContext = () => (jobContextRead ??= readJobContext())
 const usageReport = (folderUrl: string) => (reportRead ??= readJson(`${folderUrl}/report.json`))
 
+/** The application package of the process, when the server gives it. */
+const readPackage = async () => {
+  const processId = props.job?.processID ? encodeURIComponent(props.job.processID) : ''
+  if (!processId) return undefined
+  const cwl = await apiFetch<string>(`/processes/${processId}/package`, { responseType: 'text', accept: 'application/cwl+yaml', acceptLanguage: locale.value }).catch(() => undefined)
+  return typeof cwl === 'string' && cwl.trim() ? cwl : undefined
+}
+
+/** A provenance document in one serialisation, asking for its media types in turn. */
+const readDocument = async (path: string, format: ProvFormat, responseType: 'json' | 'text' = 'json') => {
+  let refused: unknown
+  for (const accept of format.accept) {
+    try {
+      return await apiFetch<any>(path, { accept, responseType, acceptLanguage: locale.value })
+    } catch (err: any) {
+      if (err?.status !== 406) throw err
+      refused = err
+    }
+  }
+  throw refused
+}
+const PROV_JSON = PROV_FORMATS[0]
+
 /**
  * The provenance the server serves: the main document, then the documents of the sub-workflows
  * it references, level by level. False when the server has none for this job.
@@ -378,28 +405,37 @@ const loadPart5 = async (current: () => boolean): Promise<boolean> => {
   const report = run ? usageReport(run.folderUrl).catch(() => undefined) : Promise.resolve(undefined)
   let main: unknown
   try {
-    main = asJson(await apiFetch<any>(base, { accept: 'application/json', acceptLanguage: locale.value }))
+    main = asJson(await readDocument(base, PROV_JSON))
   } catch {
     return false
   }
   if (!current() || !isProvJson(main)) return false
   const merged = provStore([main])
-  // The server names a document after its file in the research object, with or without its
-  // serialisation: the first one read tells which.
-  let suffix: '' | '.json' | null = null
+  if (!rootRun(merged)) return false
+  state.value = 'loading'
+  // Which of its possible names the server knows a document by: the first one read tells.
+  let naming: number | null = null
+  const apiRoot = await buildOgcApiUrl('/', { acceptLanguage: locale.value })
   const readNested = async (entry: { name: string; href?: string }) => {
-    if (entry.href) return asJson(await apiFetch<any>(entry.href, { accept: 'application/json' }))
-    const path = `${base}/${encodeURIComponent(entry.name)}`
-    if (suffix !== null) return asJson(await apiFetch<any>(`${path}${suffix}`, { accept: 'application/json' }))
-    try {
-      const doc = asJson(await apiFetch<any>(path, { accept: 'application/json' }))
-      suffix = ''
-      return doc
-    } catch {
-      const doc = asJson(await apiFetch<any>(`${path}.json`, { accept: 'application/json' }))
-      suffix = '.json'
-      return doc
+    // The token of the user goes with the request: only links to the server itself are followed.
+    if (entry.href && sameOrigin(entry.href, apiRoot)) {
+      const doc = await readDocument(entry.href, PROV_JSON).then(asJson, () => undefined)
+      if (isProvJson(doc)) return doc
     }
+    const paths = provDocumentNames(entry.name).map((name) => `${base}/${encodeURIComponent(name)}`)
+    if (naming !== null) return asJson(await readDocument(paths[naming] ?? paths[0], PROV_JSON))
+    let failure: unknown
+    for (const [index, path] of paths.entries()) {
+      try {
+        const doc = asJson(await readDocument(path, PROV_JSON))
+        if (!isProvJson(doc)) continue
+        naming = index
+        return doc
+      } catch (err) {
+        failure = err
+      }
+    }
+    throw failure
   }
   const fetched = new Set<string>()
   let read = 1
@@ -409,7 +445,7 @@ const loadPart5 = async (current: () => boolean): Promise<boolean> => {
     const batch = queue.slice(0, MAX_DOCUMENTS - read - missing)
     batch.forEach((entry) => fetched.add(entry.name))
     // The first document alone, to learn how the server names them.
-    const first = suffix === null && !batch[0].href ? [batch.shift() as { name: string; href?: string }] : []
+    const first = naming === null ? [batch.shift() as { name: string; href?: string }] : []
     for (const group of [first, batch]) {
       const docs = await Promise.allSettled(group.map(readNested))
       docs.forEach((entry) => {
@@ -424,7 +460,8 @@ const loadPart5 = async (current: () => boolean): Promise<boolean> => {
   }
   const root = rootRun(merged)
   if (!root) return false
-  const [{ process, results }, reportDoc] = await Promise.all([extras, report])
+  // The links between the steps come from the package when the server records none.
+  const [{ process, results }, reportDoc, cwl] = await Promise.all([extras, report, recordsSteps(merged, root) ? undefined : readPackage()])
   if (!current()) return false
   store.value = merged
   context.value = {
@@ -432,7 +469,8 @@ const loadPart5 = async (current: () => boolean): Promise<boolean> => {
     process,
     results,
     usage: parseUsageReport(reportDoc)?.steps,
-    logs: toolLogs(props.job?.links)
+    logs: toolLogs(props.job?.links),
+    cwl
   }
   secrets.value = secretValues(merged)
   documents.read = read
@@ -462,14 +500,9 @@ const loadFiles = async (current: () => boolean) => {
     }
     return
   }
-  const processId = props.job?.processID ? encodeURIComponent(props.job.processID) : ''
-  const [outputs, extras, cwl] = await Promise.all([
-    readJson(`${run.folderUrl}/output.json`).catch(() => undefined),
-    jobContext(),
-    processId
-      ? apiFetch<string>(`/processes/${processId}/package`, { responseType: 'text', accept: 'application/cwl+yaml', acceptLanguage: locale.value }).catch(() => undefined)
-      : Promise.resolve(undefined)
-  ])
+  if (!current()) return
+  state.value = 'loading'
+  const [outputs, extras, cwl] = await Promise.all([readJson(`${run.folderUrl}/output.json`).catch(() => undefined), jobContext(), readPackage()])
   if (!current()) return
   const value = buildJobProvenance({
     job: props.job,
@@ -477,7 +510,7 @@ const loadFiles = async (current: () => boolean) => {
     outputs,
     results: extras.results,
     process: extras.process,
-    cwl: typeof cwl === 'string' && cwl.trim() ? cwl : undefined
+    cwl
   })
   if (!value) {
     state.value = 'absent'
@@ -493,7 +526,7 @@ let loadToken = 0
 const load = async () => {
   const token = ++loadToken
   const current = () => token === loadToken
-  state.value = 'loading'
+  state.value = 'checking'
   error.value = ''
   mode.value = null
   built.value = null
@@ -840,11 +873,7 @@ const downloadProvJson = async () => {
 const exportDocument = async (format: ProvFormat) => {
   exporting.value = true
   try {
-    const body = await apiFetch<any>(`/jobs/${encodeURIComponent(jobId.value)}/prov`, {
-      responseType: 'text',
-      accept: format.accept,
-      acceptLanguage: locale.value
-    })
+    const body = await readDocument(`/jobs/${encodeURIComponent(jobId.value)}/prov`, format, 'text')
     const text = typeof body === 'string' ? body : JSON.stringify(body, null, 2)
     saveFile(maskSecrets(text, secrets.value), `${jobId.value || 'job'}.${format.extension}`, format.type)
   } catch (err) {

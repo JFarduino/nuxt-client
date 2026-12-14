@@ -3,19 +3,24 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { inputKey, layoutProvenance, stepKey } from '../composables/utils/provenance'
 import {
+  PROV_FORMATS,
   activityName,
   childRuns,
   declaresProvenance,
+  engineOffset,
   isProvJson,
   isSecretName,
   jobActivity,
   maskSecrets,
   nestedDocuments,
   part5Level,
+  provDocumentNames,
   provStore,
   provTime,
+  recordsSteps,
   rootRun,
   runTrail,
+  sameOrigin,
   secretValues
 } from '../composables/utils/provPart5'
 
@@ -82,7 +87,38 @@ describe('Part 5 documents', () => {
     expect(nestedDocuments(linked)).toEqual([{ name: 'sub.cwlprov', href: 'https://zoo.example.org/ogc-api/jobs/x/prov/sub.cwlprov.json' }])
   })
 
-  it('reads the times of the engine as UTC', () => {
+  it('asks for a nested document by its name without .cwlprov first, like ZOO-Project-DRU documents it', () => {
+    expect(provDocumentNames('workflow_20app.9c4f8bbe.cwlprov')).toEqual([
+      'workflow_20app.9c4f8bbe',
+      'workflow_20app.9c4f8bbe.cwlprov',
+      'workflow_20app.9c4f8bbe.cwlprov.json'
+    ])
+    expect(provDocumentNames('sub')).toEqual(['sub', 'sub.json'])
+  })
+
+  it('only follows the links that go to the server of the API', () => {
+    const api = 'https://zoo.example.org/ogc-api/'
+    expect(sameOrigin('https://zoo.example.org/ogc-api/jobs/x/prov/sub', api)).toBe(true)
+    expect(sameOrigin('https://zoo.example.org.evil.example/prov/sub', api)).toBe(false)
+    expect(sameOrigin('http://zoo.example.org/prov/sub', api)).toBe(false)
+    expect(sameOrigin('arcp://uuid,x/metadata/provenance/sub', api)).toBe(false)
+  })
+
+  it('asks for one media type per request, the one of Part 5 first', () => {
+    expect(Object.fromEntries(PROV_FORMATS.map((format) => [format.id, format.accept[0]]))).toEqual({
+      json: 'application/json',
+      jsonld: 'application/ld+json',
+      xml: 'application/provenance+xml',
+      provn: 'text/provenance-notation',
+      ttl: 'text/turtle',
+      nt: 'application/n-triples'
+    })
+    for (const format of PROV_FORMATS) for (const type of format.accept) expect(type).toMatch(/^[a-z]+\/[a-z+-]+$/)
+  })
+
+  it('reads the times of the engine as UTC, or with the offset of its clock', () => {
+    expect(provTime('2026-09-28T12:53:28.254158', -4 * 3600_000)).toBe('2026-09-28T16:53:28.254Z')
+    expect(provTime('2026-09-28T16:53:26.705+00:00', -4 * 3600_000)).toBe('2026-09-28T16:53:26.705+00:00')
     expect(provTime('2026-12-11T13:44:25.132712')).toBe('2026-12-11T13:44:25.132712Z')
     expect(provTime('2026-12-11T13:44:03.44+00:00')).toBe('2026-12-11T13:44:03.44+00:00')
     expect(provTime('not a time')).toBeUndefined()
@@ -95,6 +131,123 @@ describe('Part 5 documents', () => {
     expect(jobActivity(merged, JOB_ID)).toBe(`id:${JOB_ID}`)
     expect(childRuns(merged, root).map((id) => activityName(merged, id))).toEqual(['app', 'stage_out_0'])
     expect(runTrail(merged, root, DETECT)).toEqual([root, APP, DETECT])
+  })
+})
+
+describe('engineOffset', () => {
+  const run = (start: string, jobActivityTimes?: [string, string]) =>
+    provStore([
+      {
+        activity: {
+          'id:run': { 'prov:type': 'wfprov:WorkflowRun', 'prov:startTime': start },
+          ...(jobActivityTimes ? { 'id:job-1': { 'prov:startTime': jobActivityTimes[0], 'prov:endTime': jobActivityTimes[1] } } : {})
+        }
+      }
+    ])
+  const hours = (value: number) => value * 3600_000
+
+  it('is zero for an engine in UTC (the times of Listing E.2, ZOO-Project-DRU)', () => {
+    const merged = run('2026-10-14T13:28:49.969635', ['2026-10-14T13:28:27.440000+00:00', '2026-10-14T13:34:42.183971+00:00'])
+    expect(engineOffset(merged, { jobID: 'job-1' })).toBe(0)
+    expect(engineOffset(store(), job)).toBe(0)
+  })
+
+  it('is deduced from the times of the job for an engine in local time', () => {
+    const times = { started: '2026-09-28T16:53:26.705Z', finished: '2026-09-28T17:03:20Z' }
+    expect(engineOffset(run('2026-09-28T12:53:28.254158'), times)).toBe(hours(-4))
+    expect(engineOffset(run('2026-09-28T18:53:28'), times)).toBe(hours(2))
+    expect(engineOffset(run('2026-09-28T22:23:28'), times)).toBe(hours(5.5))
+    // The workflow waited 40 minutes in the queue of a job that ran for hours.
+    expect(engineOffset(run('2026-09-28T13:33:00'), { started: '2026-09-28T16:53:00Z', finished: '2026-09-28T22:00:00Z' })).toBe(hours(-4))
+  })
+
+  it('is zero when the times of the job do not tell', () => {
+    expect(engineOffset(run('2026-09-28T12:53:28'), {})).toBe(0)
+    expect(engineOffset(run('2026-09-28T12:53:28+02:00'), { started: '2026-01-01T00:00:00Z' })).toBe(0)
+    expect(engineOffset(run('2026-09-20T12:53:28'), { started: '2026-09-28T16:53:26Z', finished: '2026-09-28T17:03:20Z' })).toBe(0)
+  })
+})
+
+describe('part5Level, documents with less detail', () => {
+  // The minimal document of Part 5: the job, what it used and generated, without any workflow.
+  const simple = {
+    activity: { 'job:run': { 'prov:type': { $: 'wfprov:ProcessRun', type: 'xsd:QName' }, 'prov:label': 'Execution of the echo process' } },
+    entity: { 'job:inputs/message': { 'prov:value': 'hello' }, 'job:results/output': { 'prov:value': 'https://zoo.example.org/out.txt' } },
+    used: { '_:u': { 'prov:activity': 'job:run', 'prov:entity': 'job:inputs/message', 'prov:role': { $: 'input:message', type: 'xsd:QName' } } },
+    wasGeneratedBy: { '_:g': { 'prov:activity': 'job:run', 'prov:entity': 'job:results/output', 'prov:role': { $: 'output:output', type: 'xsd:QName' } } },
+    wasStartedBy: { '_:s': { 'prov:activity': 'job:run', 'prov:trigger': 'job:status', 'prov:time': '2026-01-15T16:46:10+00:00' } }
+  }
+
+  it('shows a process that is not a workflow as one step', () => {
+    const merged = provStore([simple])
+    const root = rootRun(merged) as string
+    expect(root).toBe('job:run')
+    const prov = part5Level(merged, root, { job: { jobID: 'x', processID: 'echo' } }, { root: true })
+    expect(prov.wiring).toBe('observed')
+    expect(prov.steps.map((step) => [step.id, step.start, step.subworkflow])).toEqual([['echo', '2026-01-15T16:46:10.000Z', undefined]])
+    expect(edgesOf(prov)).toEqual(['input:message > step:echo', 'step:echo > result:output:output'])
+  })
+
+  // Like the document of Weaver in the OSPD 2026 report (Annex E.6.3): data for the whole run
+  // only, start times without offset, a relation written backwards.
+  const run = 'id:d6f937f0'
+  const started = (activity: string, starter: string, time: string) => ({ 'prov:activity': activity, 'prov:starter': starter, 'prov:time': time })
+  const coarse = {
+    activity: {
+      [run]: { 'prov:type': 'wfprov:WorkflowRun', 'prov:label': 'Run of workflow/packed.cwl#main', 'prov:startTime': '2026-09-28T12:53:28.25' },
+      'id:list': { 'prov:type': 'wfprov:ProcessRun', 'prov:label': 'Run of workflow/packed.cwl#main/list' },
+      'id:predict': { 'prov:type': 'wfprov:ProcessRun', 'prov:label': 'Run of workflow/packed.cwl#main/predict' }
+    },
+    entity: { 'data:1': { 'prov:value': '2024-05-02' }, 'id:files': { 'cwlprov:basename': 'files.txt' }, 'id:zarr': { 'cwlprov:basename': 'out.zarr' } },
+    used: { '_:u': { 'prov:activity': run, 'prov:entity': 'data:1', 'prov:role': 'wf:main/date' } },
+    wasGeneratedBy: {
+      '_:g0': { 'prov:activity': 'data:15401f8d', 'prov:entity': run },
+      '_:g1': { 'prov:activity': run, 'prov:entity': 'id:files', 'prov:role': 'wf:main/primary/files' },
+      '_:g2': { 'prov:activity': run, 'prov:entity': 'id:zarr', 'prov:role': 'wf:main/primary/prediction' }
+    },
+    wasStartedBy: {
+      '_:s1': started('id:list', run, '2026-09-28T12:53:28.80'),
+      '_:s2': started('id:predict', run, '2026-09-28T12:54:12.29')
+    }
+  }
+  const coarseJob = { jobID: 'd6f937f0', processID: 'downscaling', started: '2026-09-28T16:53:26.7Z', finished: '2026-09-28T17:03:20Z' }
+
+  it('does not say the links are observed when the server records none for the steps', () => {
+    const merged = provStore([coarse])
+    expect(recordsSteps(merged, run)).toBe(false)
+    expect(recordsSteps(store(), rootRun(store()) as string)).toBe(true)
+    const prov = part5Level(merged, run, { job: coarseJob }, { root: true })
+    expect(prov.wiring).toBe('times')
+    expect(prov.steps.map((step) => step.start)).toEqual(['2026-09-28T16:53:28.800Z', '2026-09-28T16:54:12.290Z'])
+    expect(edgesOf(prov)).toEqual([
+      'input:date > step:list',
+      'step:list > step:predict',
+      'step:predict > result:output:files',
+      'step:predict > result:output:prediction'
+    ])
+  })
+
+  it('takes these links from the application package when there is one', () => {
+    const cwl = {
+      cwlVersion: 'v1.2',
+      class: 'Workflow',
+      id: 'downscaling',
+      inputs: { date: 'string' },
+      steps: {
+        list: { run: 'list', in: { date: 'date' }, out: ['files'] },
+        predict: { run: 'predict', in: { files: 'list/files', date: 'date' }, out: ['zarr'] }
+      },
+      outputs: { files: { type: 'File', outputSource: 'list/files' }, prediction: { type: 'Directory', outputSource: 'predict/zarr' } }
+    }
+    const prov = part5Level(provStore([coarse]), run, { job: coarseJob, cwl }, { root: true })
+    expect(prov.wiring).toBe('package')
+    expect(edgesOf(prov).sort()).toEqual([
+      'input:date > step:list',
+      'input:date > step:predict',
+      'step:list > result:output:files',
+      'step:list > step:predict',
+      'step:predict > result:output:prediction'
+    ])
   })
 })
 
@@ -139,6 +292,15 @@ describe('part5Level', () => {
       ])
     )
     expect(edgesOf(prov)).not.toContain('input:aoi > step:stage_out_0')
+  })
+
+  it('does not open a sub-workflow whose document could not be read', () => {
+    const merged = provStore([main])
+    const prov = part5Level(merged, rootRun(merged) as string, { job }, { root: true })
+    expect(prov.steps.map((step) => [step.id, step.subworkflow])).toEqual([
+      ['app', undefined],
+      ['stage_out_0', undefined]
+    ])
   })
 
   it('never keeps the value of a secret', () => {

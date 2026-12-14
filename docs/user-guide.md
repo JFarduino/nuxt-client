@@ -154,6 +154,7 @@ them at once.
   - *The provenance the server serves*, when it declares OGC API - Processes - Part 5 and the
     job succeeded: the W3C PROV documents of the job (`/jobs/{jobId}/prov`) and of its
     sub-workflows. The links between the steps are observed, and the inputs show their values.
+    A process that is not a workflow is shown as one step.
   - *The files the server keeps next to the step logs* (`report.json`, `output.json`) for the
     other jobs, failed ones included. The server does not keep the values of the inputs there.
 
@@ -164,10 +165,10 @@ them at once.
   - *Graph*, left to right: the inputs, the steps of the workflow (start time and duration;
     failed steps in red, steps that did not run faded, steps added by the platform such as
     `stage_out_0` dashed), the results (the outputs of the workflow and the files of the STAC
-    items). With the files of the job, the links come from the application package when the
-    server gives it; otherwise they are deduced from the start and finish times of the steps,
-    and a line under the agents says so (processes deployed without an account, known server
-    issue).
+    items). With the files of the job, or when the served provenance records no data for the
+    steps, the links come from the application package when the server gives it; otherwise they
+    are deduced from the start and finish times of the steps, and a line under the agents says
+    so (processes deployed without an account, known server issue).
   - *Sub-workflows* (served provenance): drawn as a stack; double-click one, or use **Show its
     steps**, to see its own inputs, steps and results. The trail above the graph goes back up.
     A step that ran several times (scatter) shows `×N`; an input marked *Deduced* was not
