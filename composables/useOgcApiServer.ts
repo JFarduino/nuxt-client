@@ -25,6 +25,8 @@ export type ApiFetchOptions = {
   /** Accept header sent to the server (default application/json) */
   accept?: string
   preferOpenApiServer?: boolean
+  /** `path` is a route of the UI's own server (e.g. `/api/catalog/jobs`), called as is. */
+  uiRoute?: boolean
 }
 
 type OpenApiSpec = {
@@ -227,10 +229,11 @@ export function useOgcApiServer() {
       acceptLanguage,
       responseType = 'json',
       accept = 'application/json',
-      preferOpenApiServer = true
+      preferOpenApiServer = true,
+      uiRoute = false
     } = options
 
-    const url = /^https?:\/\//i.test(path)
+    const url = uiRoute || /^https?:\/\//i.test(path)
       ? path
       : await buildOgcApiUrl(path, { acceptLanguage, preferOpenApiServer })
 

@@ -16,6 +16,7 @@ import { nextTick, watch } from 'vue'
 import { Dialog, useQuasar } from 'quasar'
 import { missingWorkflow, summarizeCwl, toRawPackageUrl, validateCwlText, workflowlessClass } from '~/composables/utils/cwl'
 import { errorSummary } from '~/composables/utils/ogcError'
+import { CATALOG_PAGE_MAX, lastPage, pageOfIndex, schemaProperties, tablePage, tableSortby } from '~/composables/utils/catalogTable'
 
 
 const { locale, t } = useI18n()
@@ -24,8 +25,11 @@ const loadingBar = useGlobalLoading()
 const $q = useQuasar()
 const isDark = computed(() => $q.dark.isActive)
 
-const data = ref<any>(null)
+// One page of the list, sorted, searched and paged by the UI server
+// (/api/catalog/processes, see docs/catalog-api.md).
+const rows = ref<any[]>([])
 const filter = ref('')
+const catalog = useCatalogApi()
 const router = useRouter()
 const modalContent = ref<string | null>(null)
 const packageError = ref<string | null>(null)
@@ -204,7 +208,7 @@ const downloadCWL = () => {
 // visible page (search, sorting, pagination, refresh) is closed.
 const route = useRoute()
 const tableRef = ref<any>(null)
-const pagination = ref({ sortBy: null as string | null, descending: false, page: 1, rowsPerPage: 10 })
+const pagination = ref({ sortBy: 'id' as string | null, descending: false, page: 1, rowsPerPage: 10, rowsNumber: 0 })
 const expandedId = ref<string | null>(null)
 const detailError = ref<string | null>(null)
 let previewRequest = 0
@@ -301,15 +305,25 @@ const openPreviewFromQuery = async () => {
   const id = String(route.query.process || '')
   if (!id || expandedId.value === id) return
   await nextTick()
-  const ordered: any[] = tableRef.value?.filteredSortedRows || rows.value
-  const index = ordered.findIndex((p: any) => p.id === id)
-  if (index < 0) {
+  let row = rows.value.find((p: any) => p.id === id)
+  if (!row) {
+    // Not on this page: find its place in the whole list, in the same order and search.
+    try {
+      const all = await catalog.list('processes', { ...listParams(), limit: CATALOG_PAGE_MAX, skip: 0 })
+      const index = all.items.findIndex((p: any) => p.id === id)
+      if (index >= 0) {
+        await loadPage(pageOfIndex(index, pagination.value.rowsPerPage))
+        row = rows.value.find((p: any) => p.id === id)
+      }
+    } catch {
+      // The list cannot be read: the process stays closed.
+    }
+  }
+  if (!row) {
     syncPreviewQuery(expandedId.value)
     return
   }
-  const perPage = pagination.value.rowsPerPage
-  if (perPage > 0) pagination.value = { ...pagination.value, page: Math.floor(index / perPage) + 1 }
-  openPreview(ordered[index])
+  openPreview(row)
 }
 
 // Back/forward or a link to /processes?process=<id> while the page is open.
@@ -580,11 +594,28 @@ const submitForm = async () => {
 }
 
 const listLoading = ref(false)
-const fetchData = async () => {
+const SORT_PROPERTIES: Record<string, string> = { kind: 'mutable' }
+
+const listParams = () => ({
+  sortby: tableSortby(pagination.value.sortBy, pagination.value.descending, SORT_PROPERTIES),
+  q: filter.value
+})
+
+// Load one page of the table (the current one by default).
+const loadPage = async (page = pagination.value.page, rowsPerPage = pagination.value.rowsPerPage) => {
   listLoading.value = true
   try {
-    data.value = await apiFetch('/processes', { query: { f: 'json' }, acceptLanguage: locale.value })
-    await openPreviewFromQuery()
+    const params = listParams()
+    let result = await catalog.list('processes', { ...params, ...tablePage(page, rowsPerPage) })
+    // After a deletion the page may be past the end: show the last one.
+    const last = lastPage(result.numberMatched, rowsPerPage)
+    if (!result.items.length && page > last) {
+      page = last
+      result = await catalog.list('processes', { ...params, ...tablePage(page, rowsPerPage) })
+    }
+    // The server can list a process twice (once per namespace it looks in): one row per identifier.
+    rows.value = uniqueProcesses<any>(result.items)
+    pagination.value = { ...pagination.value, page, rowsPerPage, rowsNumber: result.numberMatched }
   } catch (error) {
     console.error('Error fetching data:', error)
     Notify.create({ type: 'negative', message: errorSummary(error, t('Request failed')) })
@@ -593,36 +624,43 @@ const fetchData = async () => {
   }
 }
 
+const fetchData = async () => {
+  await loadPage()
+  await openPreviewFromQuery()
+}
+
+const onRequest = (props: any) => {
+  const { page, rowsPerPage, sortBy, descending } = props.pagination
+  // Unsorting a column goes back to the default order (identifier).
+  pagination.value = { ...pagination.value, sortBy: sortBy || 'id', descending: sortBy ? descending : false }
+  loadPage(page, rowsPerPage)
+}
+
+// Columns get a sort arrow when /api/catalog/processes/sortables lists their property.
+const sortables = ref<Set<string>>(new Set(['id', 'title', 'version', 'mutable']))
+const loadSortables = async () => {
+  sortables.value = schemaProperties(await catalog.schema('processes', 'sortables'))
+}
+const isSortable = (column: string) => sortables.value.has(SORT_PROPERTIES[column] || column)
+
 onMounted(() => {
   checkConformance()
+  loadSortables()
   fetchData()
 })
 
 // table helpers and computed
 const columns = computed(() => [
   { name: 'expand', label: '', field: 'id', align: 'left', sortable: false, style: 'width: 52px', headerStyle: 'width: 52px' },
-  { name: 'id', label: t('Identifier'), field: 'id', align: 'left', sortable: true, style: 'width: 200px', headerStyle: 'width: 200px' },
-  { name: 'title', label: t('Title'), field: 'title', align: 'left', sortable: true, style: 'width: 200px', headerStyle: 'width: 200px' },
+  { name: 'id', label: t('Identifier'), field: 'id', align: 'left', sortable: isSortable('id'), style: 'width: 200px', headerStyle: 'width: 200px' },
+  { name: 'title', label: t('Title'), field: 'title', align: 'left', sortable: isSortable('title'), style: 'width: 200px', headerStyle: 'width: 200px' },
   { name: 'description', label: t('Description'), field: 'description', align: 'left', sortable: false },
-  { name: 'version', label: t('Version'), field: 'version', align: 'left', sortable: true, style: 'width: 110px', headerStyle: 'width: 110px' },
-  { name: 'kind', label: t('Kind'), field: 'mutable', align: 'left', sortable: true, style: 'width: 120px', headerStyle: 'width: 120px' }
+  { name: 'version', label: t('Version'), field: 'version', align: 'left', sortable: isSortable('version'), style: 'width: 110px', headerStyle: 'width: 110px' },
+  { name: 'kind', label: t('Kind'), field: 'mutable', align: 'left', sortable: isSortable('kind'), style: 'width: 120px', headerStyle: 'width: 120px' }
 ])
 
 const goToJobs = (row: any) => router.push({ path: '/jobs', query: { processID: row.id } })
 
-// The server can list a process twice (once per namespace it looks in): one row per identifier.
-const rows = computed(() => {
-  if (!data.value?.processes) return []
-  const term = filter.value.toLowerCase()
-  return uniqueProcesses<any>(data.value.processes).filter((p: any) => {
-    if (!term) return true
-    const haystack = [p.id, p.title, p.description, ...(p.keywords || [])]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase()
-    return haystack.includes(term)
-  })
-})
 
 
 // Close the preview when its row is no longer on the visible page.
@@ -634,8 +672,8 @@ watch(
 )
 
 // A new search starts on the first page.
-watch(filter, () => {
-  pagination.value = { ...pagination.value, page: 1 }
+watch(() => (filter.value || '').trim(), () => {
+  loadPage(1)
 })
 
 // Titles, descriptions and error messages come translated from the server.
@@ -645,9 +683,8 @@ watch(locale, async () => {
   if (open) loadPreview(rows.value.find((p: any) => p.id === open.id) || open)
 })
 
-const onClearSearch = async () => {
+const onClearSearch = () => {
   filter.value = ''
-  await fetchData()
 }
 </script>
 
@@ -707,7 +744,7 @@ const onClearSearch = async () => {
             debounce="300"
             clearable
             prepend-icon="search"
-            :data-help="t('Filter the list by identifier, title, description or keyword.')"
+            :data-help="t('Search the processes by identifier, title, description or keyword. Separate several terms with commas.')"
             @clear="onClearSearch"
           />
         </div>
@@ -727,7 +764,9 @@ const onClearSearch = async () => {
               flat
               bordered
               :rows-per-page-options="[10, 25, 50, 0]"
+              binary-state-sort
               class="processes-table rounded-borders"
+              @request="onRequest"
             >
               <template #body="props">
                 <q-tr

@@ -8,6 +8,18 @@
   `sortby` and `q` (OGC API - Records - Part 1), queryables as filters, `limit`/`skip`, and the
   `/sortables` and `/queryables` JSON Schema documents (OGC API - Common - Part 3). New
   `server/utils/catalog.ts` and `catalogUpstream.ts` (unit tested), `docs/catalog-api.md`.
+- Jobs and processes tables use these lists (ZOO-Project/nuxt-client#51):
+  - A sort applies to the whole list, and page 2 continues page 1. The jobs can also be sorted
+    by status (in the order of a job's life) and by identifier.
+  - The search covers every job or process, not only the loaded page; commas separate
+    alternative terms.
+  - The columns that can be sorted and the status filter come from the `/sortables` and
+    `/queryables` documents.
+  - The jobs page keeps the search and the sort in its address (`?q=...&sortby=...`).
+  - The processes table pages on the server; `?process=<id>` still opens the right page.
+  - When the UI server cannot read the kernel, the browser reads the list and applies the
+    same rules (`composables/useCatalogApi.ts`, `composables/utils/catalogTable.ts`, unit
+    tested).
 - Jobs list: server-side pagination, filters by status and process (also reachable from the
   processes page), search, auto-refresh, status chips, durations, bulk delete, query string
   state (`/jobs?processID=...&status=...`).
@@ -214,6 +226,8 @@
   the light scheme inside its own block and is inverted as a whole.
 
 ### Removed
+- `newestFirstWindow()`, `jobsQuery()` and `useJobsApi().listJobs()`, replaced by the sorted
+  lists of `/api/catalog`.
 - Unused code: components that were never rendered (`TopBarMenu`, `TopBarLeftMenu`,
   `TopBarRightMenu`, and `HeaderMenu` since the header rework), `composables/utils/useApiFetch.ts`,
   the root `callback.vue` (not a page, so never routed), the empty `config.*.json` files, unused

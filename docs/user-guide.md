@@ -41,7 +41,10 @@ version and kind:
   undeployed and their application package downloaded.
 
 The icons under the kind badge recall the execution modes (`async`, `sync`) and whether jobs
-can be dismissed. The search box filters on identifier, title, description and keywords.
+can be dismissed. The list is sorted and paged on the server: click a column title to sort
+the whole list (identifier by default, then title, version or kind). The search box searches
+every process by identifier, title, description and keywords; separate several terms with
+commas to find any of them.
 
 Click a row, or its arrow, to unfold the process preview right under it; click again to fold
 it. One row is open at a time, and the address keeps it (`/processes?process=<id>`), so the
@@ -128,10 +131,13 @@ The execution response (or the error returned by the server) is shown at the bot
 
 ## Jobs
 
-The list is paginated on the server (10 to 100 rows per page), most recent jobs first (the
-server lists jobs oldest first without a sort parameter, so the UI reads the end of the list
-for the first page), and can be filtered by **status**, by **process**, and searched within
-the current page. **Auto-refresh** reloads the
+The list is paginated, sorted and searched on the server (10 to 100 rows per page), most
+recent jobs first. Click a column title to sort the whole list by status (in the order of a
+job's life: accepted, running, successful, failed, dismissed), job identifier, process or
+creation time; the next pages continue in the same order. It can be filtered by **status** and
+by **process**, and the search box searches every job by identifier, process and message
+(separate several terms with commas to find any of them). The address keeps the filters, the
+search and the sort (`/jobs?status=failed&q=echo&sortby=processID`). **Auto-refresh** reloads the
 page every 5 seconds while jobs are running (every 30 seconds otherwise). Each row shows the
 status chip, a shortened job identifier (with a copy button), the process, the creation time
 (hover for the relative time), the duration and the server message. The actions open the job,

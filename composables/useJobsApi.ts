@@ -1,23 +1,9 @@
 import { useI18n } from 'vue-i18n'
-import { jobsQuery, type JobsPage } from '~/composables/utils/jobs'
-
-export type ListJobsOptions = {
-  limit?: number
-  skip?: number
-  status?: string[]
-  processID?: string
-}
 
 /** Thin typed wrapper around the OGC API - Processes job endpoints. */
 export function useJobsApi() {
   const { apiFetch } = useOgcApiServer()
   const { locale } = useI18n()
-
-  const listJobs = (options: ListJobsOptions = {}) =>
-    apiFetch<JobsPage>('/jobs', {
-      query: { ...jobsQuery(options), f: 'json' },
-      acceptLanguage: locale.value
-    })
 
   const getJob = (jobId: string) =>
     apiFetch<any>(`/jobs/${encodeURIComponent(jobId)}`, { query: { f: 'json' }, acceptLanguage: locale.value })
@@ -37,5 +23,5 @@ export function useJobsApi() {
       acceptLanguage: locale.value
     })
 
-  return { listJobs, getJob, getJobResults, dismissJob, fetchLink }
+  return { getJob, getJobResults, dismissJob, fetchLink }
 }

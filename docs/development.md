@@ -50,7 +50,9 @@ components/
 composables/
   useOgcApiServer.ts   base URL resolution, auth headers, readiness, apiFetch()
   useJobsApi.ts        /jobs endpoints
-  utils/jobs.ts        pure helpers: statuses, durations, links, query params (unit tested)
+  useCatalogApi.ts     sorted, searched and paged job/process lists (/api/catalog, browser fallback)
+  utils/jobs.ts        pure helpers: statuses, durations, links, results (unit tested)
+  utils/catalogTable.ts  table state to sortby/limit/skip, fallback rule (unit tested)
   utils/ogcError.ts    normalisation of OGC API exceptions (unit tested)
   utils/auth.ts        token usability / session expiry checks (unit tested)
   utils/cwl.ts         CWL summary/validation (unit tested)
@@ -91,7 +93,9 @@ tests/                 vitest unit tests
 6. The kernel cannot sort or search its lists yet. `/api/catalog/jobs` and
    `/api/catalog/processes` read the whole list from the kernel in the same way, then apply
    `sortby`, `q`, the queryables and `limit`/`skip`. They also serve the `/sortables` and
-   `/queryables` documents (see [catalog-api.md](catalog-api.md)).
+   `/queryables` documents (see [catalog-api.md](catalog-api.md)). The jobs and processes
+   tables use them through `useCatalogApi()`, which reads the list in the browser with the same
+   functions when the UI server cannot reach the kernel.
 
 ## Authentication flow
 

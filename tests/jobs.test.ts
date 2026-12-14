@@ -5,10 +5,8 @@ import {
   isLogLink,
   isTerminalStatus,
   jobDurationMs,
-  jobsQuery,
   linkRelLabel,
   isExceptionDocument,
-  newestFirstWindow,
   normalizeStatus,
   resultsHref,
   statusColor,
@@ -76,18 +74,6 @@ describe('links', () => {
   })
 })
 
-describe('jobs list query', () => {
-  it('builds the ZOO-Project query parameters', () => {
-    expect(jobsQuery({ limit: 20, skip: 40, status: ['running', 'failed'], processID: 'echo' })).toEqual({
-      limit: 20,
-      skip: 40,
-      status: 'running,failed',
-      processID: 'echo'
-    })
-    expect(jobsQuery({})).toEqual({})
-  })
-})
-
 describe('isExceptionDocument', () => {
   it('recognises OGC exception documents', () => {
     expect(isExceptionDocument({ type: 'NoApplicableCode', title: 'NoApplicableCode', detail: 'boom' })).toBe(true)
@@ -101,17 +87,6 @@ describe('isExceptionDocument', () => {
   })
 })
 
-describe('newestFirstWindow', () => {
-  it('reads the end of the list for page 1', () => {
-    expect(newestFirstWindow(32, 1, 20)).toEqual({ skip: 12, limit: 20 })
-    expect(newestFirstWindow(32, 2, 20)).toEqual({ skip: 0, limit: 12 })
-  })
-  it('handles small and empty lists', () => {
-    expect(newestFirstWindow(5, 1, 20)).toEqual({ skip: 0, limit: 5 })
-    expect(newestFirstWindow(0, 1, 20)).toEqual({ skip: 0, limit: 20 })
-    expect(newestFirstWindow(40, 3, 20)).toEqual({ skip: 0, limit: 1 })
-  })
-})
 
 
 describe('parseMultipartResults', () => {

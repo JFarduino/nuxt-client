@@ -169,31 +169,6 @@ export function isLogLink(link: any): boolean {
   )
 }
 
-export interface JobsPage {
-  jobs: any[]
-  numberTotal?: number
-  links?: any[]
-}
-
-/** Build the query string parameters understood by the ZOO-Project jobs list. */
-export function jobsQuery(options: {
-  limit?: number
-  skip?: number
-  status?: string[]
-  processID?: string
-  minDuration?: number
-  maxDuration?: number
-}): Record<string, string | number> {
-  const query: Record<string, string | number> = {}
-  if (options.limit) query.limit = options.limit
-  if (options.skip) query.skip = options.skip
-  if (options.status?.length) query.status = options.status.join(',')
-  if (options.processID) query.processID = options.processID
-  if (options.minDuration !== undefined) query.minDuration = options.minDuration
-  if (options.maxDuration !== undefined) query.maxDuration = options.maxDuration
-  return query
-}
-
 /**
  * OGC API exception document ({ type, title, detail, status? }): the server
  * answers the results request of a failed job with one, sometimes with a 200.
@@ -204,21 +179,6 @@ export function isExceptionDocument(doc: any): boolean {
   if (typeof doc.type !== 'string' || !('title' in doc || 'detail' in doc)) return false
   const allowed = ['type', 'title', 'detail', 'status', 'instance', 'code', 'links']
   return keys.every((key) => allowed.includes(key))
-}
-
-/**
- * Window (`skip`/`limit`) to request so that page `page` holds the newest jobs
- * of a server that lists them oldest first. Page 1 is the end of the list; the
- * first page may be shorter when the total is not a multiple of `pageSize`.
- */
-export function newestFirstWindow(total: number, page: number, pageSize: number): { skip: number; limit: number } {
-  const size = Math.max(1, Math.floor(pageSize) || 1)
-  const count = Math.max(0, Math.floor(total) || 0)
-  const current = Math.max(1, Math.floor(page) || 1)
-  if (!count) return { skip: 0, limit: size }
-  const end = Math.max(0, count - (current - 1) * size)
-  const skip = Math.max(0, end - size)
-  return { skip, limit: Math.max(1, end - skip) }
 }
 
 /**

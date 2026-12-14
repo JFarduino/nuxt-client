@@ -112,6 +112,29 @@ Each document meets the requirements of Common Part 3:
   [ZOO-Project#133](https://github.com/ZOO-Project/ZOO-Project/issues/133)). The real fix is on
   the kernel side (ZOO-Project#177).
 
+## Use in the tables
+
+The jobs and processes pages call these routes through `composables/useCatalogApi.ts`:
+
+- **Sort.** The sorted column of the table becomes `sortby`, so a sort applies to the whole
+  list and the next pages follow it. A column gets a sort arrow when its property is in
+  `/sortables`. The processes column *Kind* sorts on `mutable`.
+- **Search and filters.** The search box becomes `q`. The status filter of the jobs page and
+  its values come from `/queryables` (`status` enumeration).
+- **Address.** The jobs page keeps `q` and `sortby` in its address, next to `status` and
+  `processID`.
+- **Processes table.** It pages on the server too. To open `?process=<id>`, the page asks for
+  the whole list in the same order (`limit=10000`) to find the right page.
+
+**Fallback in the browser.** The browser reads the kernel itself and applies the same rules
+(the functions of `server/utils/catalog.ts`) when the UI server cannot give a list:
+- it does not answer;
+- the API is on another host than `NUXT_ZOO_BASEURL` (`403`);
+- it cannot reach the kernel (`5xx`).
+
+The browser then keeps doing so for one minute. Invalid parameters (`400`) and authentication
+errors (`401`) are reported as usual.
+
 ## Not covered
 
 - The CQL2 `filter` parameter (Records "Filtering", §7.7). The queryables are only usable as
@@ -126,3 +149,5 @@ The code is in:
 - `server/utils/catalogUpstream.ts`: which server may be read and at which addresses, the cache,
   and the error answers.
 - `server/api/catalog/`: the routes.
+- `composables/useCatalogApi.ts` and `composables/utils/catalogTable.ts`: the tables' side and
+  the browser fallback. The pure helpers are unit tested in `tests/catalogTable.test.ts`.

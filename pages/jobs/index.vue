@@ -70,7 +70,7 @@
               />
             </div>
             <div class="col-12 col-md-4">
-              <q-input v-model="search" dense filled clearable debounce="300" :label="t('Search in this page (job ID, message)')" :data-help="t('Filter the jobs shown on this page by job ID or message.')">
+              <q-input v-model="search" dense filled clearable debounce="300" :label="t('Search jobs (job ID, process, message)')" :data-help="t('Search every job by job ID, process or message. Separate several terms with commas.')">
                 <template #prepend><q-icon name="search" /></template>
               </q-input>
             </div>
@@ -92,7 +92,7 @@
         <q-table
           v-model:pagination="pagination"
           v-model:selected="selected"
-          :rows="filteredRows"
+          :rows="rows"
           :columns="columns"
           row-key="jobID"
           :loading="loading"
@@ -213,19 +213,20 @@ import {
   isActiveStatus,
   jobDurationMs,
   relativeTime,
-  newestFirstWindow,
   resultsHref,
   statusColor,
   statusIcon
 } from '~/composables/utils/jobs'
 import { errorSummary } from '~/composables/utils/ogcError'
+import { lastPage, schemaEnum, schemaProperties, tablePage, tableSortby, tableSortOf } from '~/composables/utils/catalogTable'
 
 const { t, locale } = useI18n()
 const $q = useQuasar()
 const route = useRoute()
 const router = useRouter()
-const { listJobs, dismissJob } = useJobsApi()
+const { dismissJob } = useJobsApi()
 const { apiFetch, waitUntilReady, isReady } = useOgcApiServer()
+const catalog = useCatalogApi()
 
 const helpVisible = ref(false)
 const helpContent = jobListHelp
@@ -235,7 +236,7 @@ const loading = ref(false)
 const loadError = ref('')
 const canUseApi = ref(true)
 const selected = ref<any[]>([])
-const search = ref('')
+const search = ref(String(route.query.q || ''))
 const autoRefresh = ref(true)
 const now = ref(Date.now())
 
@@ -245,38 +246,42 @@ const processFilter = ref<string | null>((route.query.processID as string) || nu
 const allProcessIds = ref<string[]>([])
 const processOptions = ref<string[]>([])
 
+// The list is sorted, searched and paged by the UI server (/api/catalog/jobs, see
+// docs/catalog-api.md): the newest jobs first unless a column is sorted.
+const DEFAULT_SORT = { sortBy: 'created', descending: true }
+const initialSort = tableSortOf(String(route.query.sortby || '')) || DEFAULT_SORT
 const pagination = ref({
-  sortBy: 'created',
-  descending: true,
+  ...initialSort,
   page: 1,
   rowsPerPage: 20,
   rowsNumber: 0
 })
 
-const statusOptions = computed(() => JOB_STATUSES.map((s) => ({ label: t(`status.${s}`), value: s })))
+// Columns get a sort arrow when /api/catalog/jobs/sortables lists their property.
+const sortables = ref<Set<string>>(new Set(['processID', 'created']))
+const queryables = ref<any>(null)
+
+const statusOptions = computed(() =>
+  (schemaEnum(queryables.value, 'status') || [...JOB_STATUSES]).map((s) => ({ label: t(`status.${s}`), value: s }))
+)
 
 const columns = computed(() => [
-  { name: 'status', label: t('Status'), field: 'status', align: 'left', sortable: false, style: 'width: 140px' },
-  { name: 'jobID', label: t('Job ID'), field: 'jobID', align: 'left', style: 'width: 170px' },
-  { name: 'processID', label: t('Process'), field: 'processID', align: 'left', sortable: true },
-  { name: 'created', label: t('Created'), field: 'created', align: 'left', sortable: true, style: 'width: 180px' },
+  { name: 'status', label: t('Status'), field: 'status', align: 'left', sortable: sortables.value.has('status'), style: 'width: 140px' },
+  { name: 'jobID', label: t('Job ID'), field: 'jobID', align: 'left', sortable: sortables.value.has('jobID'), style: 'width: 170px' },
+  { name: 'processID', label: t('Process'), field: 'processID', align: 'left', sortable: sortables.value.has('processID') },
+  { name: 'created', label: t('Created'), field: 'created', align: 'left', sortable: sortables.value.has('created'), style: 'width: 180px' },
   { name: 'duration', label: t('Duration'), field: 'duration', align: 'left', style: 'width: 110px' },
   { name: 'message', label: t('Message'), field: 'message', align: 'left' },
   { name: 'actions', label: '', field: 'actions', align: 'right', style: 'width: 130px' }
 ])
 
-const shortId = (id: string) => (id && id.length > 13 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id)
+const loadSchemas = async () => {
+  const [sortableDoc, queryableDoc] = await Promise.all([catalog.schema('jobs', 'sortables'), catalog.schema('jobs', 'queryables')])
+  sortables.value = schemaProperties(sortableDoc)
+  queryables.value = queryableDoc
+}
 
-const filteredRows = computed(() => {
-  const term = (search.value || '').trim().toLowerCase()
-  if (!term) return rows.value
-  return rows.value.filter(
-    (job) =>
-      String(job.jobID || '').toLowerCase().includes(term) ||
-      String(job.message || '').toLowerCase().includes(term) ||
-      String(job.processID || '').toLowerCase().includes(term)
-  )
-})
+const shortId = (id: string) => (id && id.length > 13 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id)
 
 const hasActiveJobs = computed(() => rows.value.some((job) => isActiveStatus(job.status)))
 
@@ -290,26 +295,27 @@ const fetchPage = async (page = pagination.value.page, rowsPerPage = pagination.
       rows.value = []
       return
     }
-    const limit = rowsPerPage || 20
-    const filters = { status: statusFilter.value, processID: processFilter.value || undefined }
-    // The server lists jobs oldest first and has no sort parameter: read the
-    // window from the end of the list so that page 1 shows the latest jobs.
-    const probe = await listJobs({ limit: 1, ...filters })
-    const total = Number(probe?.numberTotal ?? 0)
-    const window = newestFirstWindow(total, page, limit)
-    const result = await listJobs({ limit: window.limit, skip: window.skip, ...filters })
-    let jobs = result?.jobs || []
-    if (pagination.value.sortBy) {
-      const key = pagination.value.sortBy
-      const dir = pagination.value.descending ? -1 : 1
-      jobs = [...jobs].sort((a, b) => (String(a[key] || '') > String(b[key] || '') ? dir : -dir))
+    const perPage = rowsPerPage || 20
+    const params = {
+      sortby: tableSortby(pagination.value.sortBy, pagination.value.descending),
+      q: search.value,
+      status: statusFilter.value,
+      processID: processFilter.value,
+      ...tablePage(page, perPage)
     }
-    rows.value = jobs
+    let result = await catalog.list('jobs', params)
+    // After deletions the page may be past the end: show the last one.
+    const last = lastPage(result.numberMatched, perPage)
+    if (!result.items.length && page > last) {
+      page = last
+      result = await catalog.list('jobs', { ...params, ...tablePage(page, perPage) })
+    }
+    rows.value = result.items
     pagination.value = {
       ...pagination.value,
       page,
-      rowsPerPage: limit,
-      rowsNumber: Number(result?.numberTotal ?? total)
+      rowsPerPage: perPage,
+      rowsNumber: result.numberMatched
     }
     now.value = Date.now()
   } catch (err) {
@@ -321,7 +327,10 @@ const fetchPage = async (page = pagination.value.page, rowsPerPage = pagination.
 
 const onRequest = (props: any) => {
   const { page, rowsPerPage, sortBy, descending } = props.pagination
-  pagination.value = { ...pagination.value, sortBy, descending }
+  // Unsorting a column goes back to the default order.
+  const sort = sortBy ? { sortBy, descending } : DEFAULT_SORT
+  pagination.value = { ...pagination.value, ...sort }
+  syncQuery()
   fetchPage(page, rowsPerPage)
 }
 
@@ -396,10 +405,13 @@ const syncQuery = () => {
   const query: Record<string, string> = {}
   if (statusFilter.value.length) query.status = statusFilter.value.join(',')
   if (processFilter.value) query.processID = processFilter.value
+  if ((search.value || '').trim()) query.q = search.value.trim()
+  const sortby = tableSortby(pagination.value.sortBy, pagination.value.descending)
+  if (sortby && sortby !== tableSortby(DEFAULT_SORT.sortBy, DEFAULT_SORT.descending)) query.sortby = sortby
   router.replace({ query })
 }
 
-watch([statusFilter, processFilter], () => {
+watch([statusFilter, processFilter, () => (search.value || '').trim()], () => {
   syncQuery()
   fetchPage(1)
 })
@@ -422,7 +434,7 @@ const stopTimer = () => {
 }
 
 onMounted(async () => {
-  await Promise.all([fetchPage(), loadProcesses()])
+  await Promise.all([fetchPage(), loadProcesses(), loadSchemas()])
   startTimer()
 })
 onBeforeUnmount(stopTimer)
