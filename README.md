@@ -50,9 +50,11 @@ See the [user guide](docs/user-guide.md) for a page-by-page description, and
 | **Processes** with their kind, version and execution modes ![Processes list](docs/images/processes-list.png) | **Workflow graph** of a selected process, drawn from its CWL package, with the inputs and outputs ![CWL preview](docs/images/cwl-preview.png) |
 | **Deploy dialog**: paste, upload or fetch a package, validated and drawn before it is sent ![Deploy dialog](docs/images/deploy-dialog.png) | **Execution form** generated from the process description, here a string and a bounding box ![Execution page](docs/images/process-page.png) |
 | **Jobs list** with status chips, durations, filters and auto-refresh ![Jobs list](docs/images/jobs-list.png) | **Dark theme**, following the system setting or forced with `?theme=dark` ![Job page in dark mode](docs/images/job-page-dark.png) |
+| **Provenance graph** of a job: its inputs, steps, results and agents ![Provenance graph of a job](docs/images/job-provenance.png) | **Sub-workflows** open level by level, with their scattered steps grouped ![Steps of a sub-workflow in the provenance graph, in dark mode](docs/images/job-provenance-steps-dark.png) |
 
 The screenshots come from the UI deployed by the [zoo-project-dru Helm chart](https://github.com/ZOO-Project/charts)
-on a local cluster, signed in through a Keycloak realm.
+on a local cluster, signed in through a Keycloak realm. Those of the provenance graph show the test
+documents of `tests/data/part5`.
 
 ## Quick start
 
