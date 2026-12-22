@@ -17,7 +17,6 @@ coverage
 # Tests and docs not needed in image context
 tests
 README.md
-README.ui-config.md
 qodana.yaml
 
 # Docker files not needed as app sources

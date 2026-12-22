@@ -218,3 +218,15 @@
 ### Documentation
 - `docs/known-issues.md`: server-side problems found while testing the UI end to end, with
   reproductions, so they can be reported to ZOO-Project.
+- `docs/architecture.md`: how the UI relies on the OGC API - Common resources (tabs from the
+  landing page links, features from the conformance classes, API root from the OpenAPI
+  `servers`), the Processes endpoints it calls, job progress through websocketd, the UI server
+  routes, the login flow, the build and the CI workflows. It replaces `README.ui-config.md`,
+  whose layout and language notes moved to `docs/development.md`.
+- `docs/configuration.md`: the browser only receives the values of a built server, such as the
+  Docker image, through `NUXT_PUBLIC_<name>` variables (the plain names alone left it without
+  API URL); `ZOO_OGCAPI_REQUIRES_BEARER_TOKEN` is `false` when unset (was documented as `true`);
+  `AUTH_ORIGIN` is required even without login; `NUXT_BASE_URL` is not read.
+- `docs/development.md`: current project layout, Node 22 or later, test fixtures, translations
+  and layouts. `env_sample` now matches the documented local setup and no longer carries
+  deployment-specific values.

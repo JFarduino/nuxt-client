@@ -38,8 +38,10 @@ with the cloud-optimized GeoTIFF and PNG assets listed underneath.*
   with a sign-in prompt.
 - English and French, light and dark themes (following the system setting by default).
 
-See the [user guide](docs/user-guide.md) for a page-by-page description, and
-[docs/known-issues.md](docs/known-issues.md) for the server-side problems the UI works around.
+See the [user guide](docs/user-guide.md) for a page-by-page description,
+[docs/architecture.md](docs/architecture.md) for how the UI is built on the server's landing
+page, conformance classes and API definition, and [docs/known-issues.md](docs/known-issues.md)
+for the server-side problems the UI works around.
 
 ## Screenshots
 
@@ -66,7 +68,10 @@ At minimum set `NUXT_ZOO_BASEURL` to the root of your ZOO-Project server (the cl
 
 ## Configuration
 
-All settings are environment variables read at **runtime** (no rebuild needed when they change):
+All settings are environment variables (no rebuild needed when they change). With `npm run dev`
+or a local build, put them in `.env`. A built server or the Docker image also needs the variables
+read by the browser under a `NUXT_PUBLIC_` name (`NUXT_PUBLIC_NUXT_ZOO_BASEURL`...): see
+[How the variables are read](docs/configuration.md#how-the-variables-are-read).
 
 | Variable | Purpose |
 |----------|---------|
@@ -76,7 +81,7 @@ All settings are environment variables read at **runtime** (no rebuild needed wh
 | `SUBSCRIBERURL` | URL of `publish.py` used as subscriber by asynchronous executions |
 | `ZOO_OGCAPI_REQUIRES_BEARER_TOKEN` | `true` when the API refuses anonymous calls (the UI then waits for a token) |
 | `ZOO_IAM_ENABLED` | `true` when an IAM (e.g. APISIX) protects the per-user API URLs |
-| `AUTH_ORIGIN` / `NEXTAUTH_URL` / `NUXT_BASE_URL` | Public URL of this UI (used for the OIDC redirect) |
+| `AUTH_ORIGIN` / `NEXTAUTH_URL` | Public URL of this UI (used for the OIDC redirect; required even without login) |
 | `NUXT_AUTH_SECRET` | Secret used to encrypt the session cookie |
 | `NUXT_OIDC_ISSUER` | OpenID Connect issuer, e.g. `https://auth.example.org/realms/zooproject` |
 | `NUXT_OIDC_CLIENT_ID` / `NUXT_OIDC_CLIENT_SECRET` | Confidential OIDC client used by the server side of the UI |
@@ -97,26 +102,30 @@ A multi-stage image is published as `zooproject/nuxt-client` (see `Dockerfile.nu
 
 ```bash
 docker build -f Dockerfile.nuxt -t zooproject/nuxt-client:dev .
-docker run --rm -p 3000:3000 --env-file .env zooproject/nuxt-client:dev
+docker run --rm -p 3000:3000 --env-file ~/webui.env zooproject/nuxt-client:dev
 ```
 
+The image is built without `.env`: write the environment file with both names of each public
+variable, as shown in [docs/configuration.md](docs/configuration.md#how-the-variables-are-read).
+
 With Kubernetes, the [zoo-project-dru Helm chart](https://github.com/ZOO-Project/charts) deploys
-the UI next to the server when `webui.enabled=true` and maps the variables above from the
-`webui.*` and `iam.*` values.
+the UI next to the server when `webui.enabled=true` and maps the variables above (under both
+names) from the `webui.*` and `iam.*` values.
 
 ## Development
 
 ```bash
 npm run dev          # dev server with HMR
-npm run test         # vitest unit tests (tests/)
+npm run test         # vitest unit tests (tests/), in watch mode
 npm run build        # production build in .output/
 npx nuxi preview     # serve the production build locally (loads .env)
 npm audit            # dependency advisories; see CHANGELOG.md for the current state
 ```
 
-The project layout, the data flow (auth store, `useOgcApiServer`, `useJobsApi`) and the
-conventions for adding a page are described in [docs/development.md](docs/development.md).
-Layout and language switching notes are in [README.ui-config.md](README.ui-config.md).
+How the application works (OGC API - Common resources, request and login flows, UI server,
+build, CI) is described in [docs/architecture.md](docs/architecture.md). The project layout and
+the conventions for adding a page, a translation or a layout are in
+[docs/development.md](docs/development.md).
 
 ## License
 

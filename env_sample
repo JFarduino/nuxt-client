@@ -1,23 +1,25 @@
-NUXT_OIDC_ISSUER = https://auth.geolabs.fr/realms/zooproject
-NUXT_OIDC_CLIENT_ID = webapp
-#NUXT_OIDC_CLIENT_SECRET = 50uZ6cJfSapnjp6rSFubRZjUL49Kksp0
-NUXT_OIDC_CLIENT_SECRET = bCOYEx0S73V0OmefQwWMvsy2AvpixuRm
-NUXT_ZOO_BASEURL = http://192.168.1.47
-NUXT_BASE_URL = http://192.168.1.47:3000
+# Sample settings for `npm run dev` and local builds: copy to .env and edit.
+# Every variable is described in docs/configuration.md. A server built elsewhere (Docker image)
+# also needs the NUXT_PUBLIC_* names: see "How the variables are read" in that file.
 
-#NODE_ENV = production
-# Uncomment NODE_ENV for production
+# ZOO-Project server, as seen by the browser (the UI calls <NUXT_ZOO_BASEURL>/ogc-api/...)
+NUXT_ZOO_BASEURL=http://localhost:8080
+# websocketd, for the progress of asynchronous jobs
+NUXT_WS_URL=ws://localhost:8888
+# publish.py of the ZOO-Project, as seen by the ZOO-Project kernel
+SUBSCRIBERURL=http://zoo-project-dru-service/cgi-bin/publish.py
+# true when the API refuses anonymous requests
+ZOO_OGCAPI_REQUIRES_BEARER_TOKEN=false
 
-NODE_TLS_REJECT_UNAUTHORIZED=0
+# Public URL of this UI (required, even without login)
+AUTH_ORIGIN=http://localhost:3000
+NEXTAUTH_URL=http://localhost:3000
+# Encrypts the session cookie: openssl rand -base64 32
+NUXT_AUTH_SECRET=change-me
 
-NUXT_BASE_URL_PREFIX=
-AUTH_ORIGIN=${NUXT_BASE_URL}${NUXT_BASE_URL_PREFIX}
-NEXTAUTH_SECRET=mysecret
-NEXTAUTH_URL=${NUXT_BASE_URL}${NUXT_BASE_URL_PREFIX}
-ZOO_OGCAPI_REQUIRES_BEARER_TOKEN=true
-
-SUBSCRIBERURL=http://zookernel/cgi-bin/publish.py
-
-# NODE_ENV=production
-# Uncomment NODE_ENV for production
-
+# OpenID Connect login (leave unset to use the UI anonymously)
+#NUXT_OIDC_ISSUER=https://auth.example.org/realms/zooproject
+#NUXT_OIDC_CLIENT_ID=webapp
+#NUXT_OIDC_CLIENT_SECRET=
+# Accept a self-signed certificate on the issuer (development only)
+#NODE_TLS_REJECT_UNAUTHORIZED=0
